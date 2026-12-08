@@ -33,3 +33,15 @@ google-services.json
 
 # Android Profiling
 *.hprof
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+secrets.properties
+keystore.properties
