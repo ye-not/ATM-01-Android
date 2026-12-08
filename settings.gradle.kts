@@ -24,3 +24,7 @@ dependencyResolutionManagement {
 
 rootProject.name = "ATM-01"
 include(":app")
+
+include(":core:model")
+include(":core:domain")
+include(":core:designsystem")
