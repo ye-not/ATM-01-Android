@@ -1,0 +1,42 @@
+package com.yenot.atm01.core.domain.control
+
+sealed interface ControlCommand {
+
+    sealed interface Radar : ControlCommand {
+
+        data class ChangeZoom(
+            val steps: Int
+        ) : Radar {
+            init {
+                require(steps != 0)
+            }
+        }
+
+        data object Recenter : Radar
+
+        data class SelectAircraft(
+            val aircraftId: String
+        ) : Radar {
+            init {
+                require(aircraftId.isNotBlank())
+            }
+        }
+
+        data object ClearSelection : Radar
+    }
+
+    sealed interface System : ControlCommand {
+
+        data class SetBrightness(
+            val percent: Int
+        ) : System {
+            init {
+                require(percent in 0..100)
+            }
+        }
+
+        data object OpenServiceMenu : System
+
+        data object CloseServiceMenu : System
+    }
+}
