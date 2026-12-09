@@ -1,13 +1,10 @@
 package com.yenot.atm01.ui.main
 
+import com.yenot.atm01.core.domain.control.RadarRanges
 import com.yenot.atm01.core.model.Aircraft
 
-internal const val METERS_PER_NAUTICAL_MILE = 1_852.0
-internal val RADAR_RANGES_METERS = listOf(5, 10, 20, 40, 80, 160, 320)
-    .map { it * METERS_PER_NAUTICAL_MILE }
-
 data class RadarUiState(
-    val rangeMeters: Double = 40 * METERS_PER_NAUTICAL_MILE,
+    val rangeMeters: Double = RadarRanges.DEFAULT_METERS,
     val aircraft: List<Aircraft> = emptyList(),
     val selectedAircraftId: String? = null
 ) {
@@ -16,10 +13,10 @@ data class RadarUiState(
     }
 
     val canZoomIn: Boolean
-        get() = rangeMeters > RADAR_RANGES_METERS.first()
+        get() = RadarRanges.canZoomIn(rangeMeters)
 
     val canZoomOut: Boolean
-        get() = rangeMeters < RADAR_RANGES_METERS.last()
+        get() = RadarRanges.canZoomOut(rangeMeters)
 
     val aircraftCount: Int
         get() = aircraft.size

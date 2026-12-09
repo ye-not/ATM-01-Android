@@ -33,6 +33,7 @@ import com.yenot.atm01.core.designsystem.theme.AtmColors
 import com.yenot.atm01.core.designsystem.theme.AtmDimensions
 import com.yenot.atm01.core.designsystem.theme.AtmTheme
 import com.yenot.atm01.core.designsystem.theme.AtmTypography
+import com.yenot.atm01.core.domain.control.METERS_PER_NAUTICAL_MILE
 import java.text.NumberFormat
 
 private const val RING_COUNT = 4

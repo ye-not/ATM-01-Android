@@ -12,57 +12,92 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.yenot.atm01.core.designsystem.theme.AtmTheme
 import com.yenot.atm01.core.domain.control.CommandRequest
 import com.yenot.atm01.core.domain.control.ControlCommand
 import com.yenot.atm01.core.domain.control.InputOrigin
+import com.yenot.atm01.data.settings.DataStoreSettingsRepository
+import com.yenot.atm01.ui.main.MainScreenState
 import com.yenot.atm01.ui.main.MainScreen
 import com.yenot.atm01.ui.main.MainScreenViewModel
 import java.time.Instant
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
-    private val viewModel: MainScreenViewModel by viewModels()
+    private val viewModel: MainScreenViewModel by viewModels {
+        viewModelFactory {
+            initializer { MainScreenViewModel(MainScreenState(), DataStoreSettingsRepository(applicationContext)) }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT))
         @Suppress("DEPRECATION")
         val versionName = packageManager.getPackageInfo(packageName, 0).versionName
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                viewModel.settings.filterNotNull()
+                    .map { it.immersiveMode to it.keepScreenOn }
+                    .distinctUntilChanged()
+                    .collect { (immersive, keepOn) -> applyWindowSettings(immersive, keepOn) }
+            }
+        }
         setContent {
             AtmTheme {
                 val state by viewModel.state.collectAsStateWithLifecycle()
+                val settings = viewModel.settings.collectAsStateWithLifecycle().value
                 Scaffold(
                     modifier = Modifier.fillMaxSize(),
-                    contentWindowInsets = WindowInsets.displayCutout
+                    contentWindowInsets = if (settings?.immersiveMode == false) {
+                        WindowInsets.safeDrawing
+                    } else {
+                        WindowInsets.displayCutout
+                    }
                 ) { innerPadding ->
-                    MainScreen(
-                        state = state,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(innerPadding),
-                        versionName = versionName,
-                        onZoom = ::requestRadarZoom
-                    )
+                    if (settings != null) {
+                        MainScreen(
+                            state = state,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(innerPadding),
+                            versionName = versionName,
+                            onZoom = ::requestRadarZoom
+                        )
+                    }
                 }
             }
         }
     }
 
-    override fun onResume() {
-        super.onResume()
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        WindowCompat.getInsetsController(window, window.decorView).apply {
-            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            hide(WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.navigationBars())
+    private fun applyWindowSettings(immersive: Boolean, keepOn: Boolean) {
+        val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        if (keepOn) window.addFlags(flag) else window.clearFlags(flag)
+
+        val bars = WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.navigationBars()
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        if (immersive) {
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(bars)
+        } else {
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
+            controller.show(bars)
         }
     }
 

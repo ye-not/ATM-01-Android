@@ -1,5 +1,6 @@
 package com.yenot.atm01.ui.main
 
+import com.yenot.atm01.core.domain.control.METERS_PER_NAUTICAL_MILE
 import com.yenot.atm01.core.model.Aircraft
 import java.math.RoundingMode
 import java.text.NumberFormat
