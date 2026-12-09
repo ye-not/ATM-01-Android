@@ -1,0 +1,141 @@
+package com.yenot.atm01.ui.main
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.tooling.preview.Preview
+import com.yenot.atm01.core.designsystem.theme.AtmColors
+import com.yenot.atm01.core.designsystem.theme.AtmDimensions
+import com.yenot.atm01.core.designsystem.theme.AtmTheme
+import com.yenot.atm01.core.domain.datasource.DataSourceState
+import com.yenot.atm01.core.domain.datasource.DataSourceStatus
+import com.yenot.atm01.core.model.Aircraft
+import com.yenot.atm01.core.model.AircraftFlight
+import com.yenot.atm01.core.model.AircraftIdentity
+import com.yenot.atm01.core.model.AircraftMotion
+import com.yenot.atm01.core.model.AircraftPosition
+import java.time.Instant
+
+@Composable
+fun MainScreen(
+    state: MainScreenState,
+    modifier: Modifier = Modifier,
+    versionName: String? = null,
+    onZoom: ((Int) -> Unit)? = null
+) {
+    val indicators = state.system.toIndicators()
+    BoxWithConstraints(modifier.background(AtmColors.Background)) {
+        val isLandscape = maxWidth > maxHeight
+        Column(Modifier.fillMaxSize()) {
+            InstrumentHeader(
+                source = indicators.header,
+                modifier = Modifier.padding(
+                    start = AtmDimensions.SpaceMd,
+                    end = AtmDimensions.SpaceMd,
+                    top = AtmDimensions.SpaceMd
+                )
+            )
+            RadarAndAircraftPanel(state, isLandscape, Modifier.weight(1f).fillMaxWidth(), onZoom)
+            SystemStatusBar(
+                indicators = indicators,
+                versionName = versionName,
+                modifier = Modifier.padding(
+                    start = AtmDimensions.SpaceMd,
+                    end = AtmDimensions.SpaceMd,
+                    bottom = AtmDimensions.SpaceMd
+                )
+            )
+        }
+    }
+}
+
+@Composable
+private fun RadarAndAircraftPanel(
+    state: MainScreenState,
+    isLandscape: Boolean,
+    modifier: Modifier,
+    onZoom: ((Int) -> Unit)?
+) {
+    val trackedCount = state.radar.aircraftCount.takeIf { state.system.sourceStatus?.state == DataSourceState.ACTIVE }
+    if (isLandscape) {
+        Row(modifier) {
+            RadarDisplay(state.radar, Modifier.weight(0.7f).fillMaxHeight(), onZoom)
+            AircraftInfoPanel(
+                trackedCount,
+                state.radar.selectedAircraft,
+                Modifier.weight(0.3f).fillMaxHeight().padding(
+                    top = AtmDimensions.SpaceMd,
+                    end = AtmDimensions.SpaceMd,
+                    bottom = AtmDimensions.SpaceMd
+                )
+            )
+        }
+    } else {
+        Column(modifier) {
+            RadarDisplay(state.radar, Modifier.weight(1f).fillMaxWidth(), onZoom)
+            AircraftInfoPanel(
+                trackedCount,
+                state.radar.selectedAircraft,
+                Modifier.weight(1f).fillMaxWidth().padding(
+                    start = AtmDimensions.SpaceMd,
+                    end = AtmDimensions.SpaceMd,
+                    bottom = AtmDimensions.SpaceMd
+                )
+            )
+        }
+    }
+}
+
+@Preview(name = "Aircraft panel standby", widthDp = 960, heightDp = 540)
+@Composable
+private fun EmptyMainScreenPreview() {
+    AtmTheme { MainScreen(MainScreenState(), Modifier.fillMaxSize()) }
+}
+
+@Preview(name = "Selected aircraft", widthDp = 960, heightDp = 540)
+@Composable
+private fun SelectedAircraftMainScreenPreview() {
+    val aircraft = remember {
+        val now = Instant.now()
+        Aircraft(
+            identity = AircraftIdentity(
+                id = "preview",
+                icao24 = "a1b2c3",
+                registration = "N123AB",
+                aircraftType = "B738"
+            ),
+            position = AircraftPosition(
+                latitude = 0.0,
+                longitude = 0.0,
+                barometricAltitudeMeters = 5_638.8,
+                updatedAt = now.minusSeconds(12)
+            ),
+            motion = AircraftMotion(
+                groundSpeedMetersPerSecond = 128.6,
+                trackDegrees = 274.0,
+                verticalRateMetersPerSecond = -2.54
+            ),
+            flight = AircraftFlight(callsign = "DEMO123", departureAirport = "KSEA", arrivalAirport = "KSFO"),
+            squawk = "0421",
+            sourceId = "preview",
+            receivedAt = now
+        )
+    }
+    AtmTheme {
+        MainScreen(
+            MainScreenState(
+                radar = RadarUiState(aircraft = listOf(aircraft), selectedAircraftId = aircraft.identity.id),
+                system = SystemUiState(sourceStatus = DataSourceStatus(aircraft.sourceId, DataSourceState.ACTIVE))
+            ),
+            Modifier.fillMaxSize()
+        )
+    }
+}

@@ -1,3 +1,35 @@
 <resources>
     <string name="app_name">ATM-01</string>
+    <string name="radar_range">RANGE</string>
+    <string name="radar_range_nm">%1$s NM</string>
+    <string name="radar_zoom_in">Zoom radar in</string>
+    <string name="radar_zoom_out">Zoom radar out</string>
+    <string name="status_standby">STANDBY</string>
+    <string name="status_unknown">UNKNOWN</string>
+    <string name="status_idle">IDLE</string>
+    <string name="status_connecting">CONNECTING</string>
+    <string name="status_connected">CONNECTED</string>
+    <string name="status_offline">OFFLINE</string>
+    <string name="status_disconnected">DISCONNECTED</string>
+    <string name="status_active">ACTIVE</string>
+    <string name="status_degraded">DEGRADED</string>
+    <string name="status_unavailable">UNAVAILABLE</string>
+    <string name="status_net">NET</string>
+    <string name="status_hw">HW</string>
+    <string name="status_src">SRC</string>
+    <string name="status_version">VER %1$s</string>
+    <string name="aircraft_panel_title">AIRCRAFT</string>
+    <string name="aircraft_tracked">TRACKED</string>
+    <string name="aircraft_callsign">CALLSIGN</string>
+    <string name="aircraft_registration">REGISTRATION</string>
+    <string name="aircraft_type">TYPE</string>
+    <string name="aircraft_icao24">ICAO24</string>
+    <string name="aircraft_baro_altitude">BARO ALTITUDE</string>
+    <string name="aircraft_ground_speed">GROUND SPEED</string>
+    <string name="aircraft_track">TRACK</string>
+    <string name="aircraft_vertical_speed">VERTICAL SPEED</string>
+    <string name="aircraft_squawk">SQUAWK</string>
+    <string name="aircraft_departure">DEPARTURE</string>
+    <string name="aircraft_destination">DESTINATION</string>
+    <string name="aircraft_position_age">POSITION AGE</string>
 </resources>
