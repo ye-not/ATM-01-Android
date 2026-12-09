@@ -14,6 +14,8 @@ java {
 }
 
 dependencies {
-    implementation(project(":core:model"))
+    api(libs.kotlinx.coroutines.core)
+    testImplementation(libs.kotlinx.coroutines.test)
+    api(project(":core:model"))
     testImplementation(libs.junit)
 }
