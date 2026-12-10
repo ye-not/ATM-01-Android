@@ -1,0 +1,267 @@
+package com.yenot.atm01.core.domain.tracking
+
+import com.yenot.atm01.core.domain.datasource.AircraftDataSource
+import com.yenot.atm01.core.domain.datasource.AircraftQuery
+import com.yenot.atm01.core.domain.datasource.AircraftSnapshot
+import com.yenot.atm01.core.domain.datasource.DataSourceEvent
+import com.yenot.atm01.core.domain.datasource.DataSourceState
+import com.yenot.atm01.core.domain.datasource.DataSourceStatus
+import com.yenot.atm01.core.model.Aircraft
+import java.time.Duration
+import java.time.Instant
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+/** The owner of one active source's retained tracks. Start a new instance for a different source or replay seek. */
+class AircraftTracker(
+    private val sourceId: String,
+    private val policy: TrackingPolicy,
+    private val clock: TrackingClock = TrackingClock.system(),
+    private val worker: CoroutineDispatcher = Dispatchers.Default
+) {
+    init {
+        require(sourceId.isNotBlank())
+    }
+
+    private val mutex = Mutex()
+    private val subscription = Mutex()
+    private val origin = clock.now()
+    private var elapsed = origin.elapsed
+    private val tracks = LinkedHashMap<TrackKey, TrackedAircraft>()
+    // Recent expirations prevent undated repeats from being reinserted indefinitely.
+    private val retired = LinkedHashSet<TrackKey>()
+    private val state = MutableStateFlow(AirspaceSnapshot(status = DataSourceStatus(sourceId)))
+    val snapshots = state.asStateFlow()
+
+    /**
+     * The caller owns cancellation and can supply one shared tick stream. Cancelling leaves the last
+     * published snapshot intact. A new query can be collected once the previous collection has stopped.
+     */
+    suspend fun collect(
+        source: AircraftDataSource,
+        query: AircraftQuery,
+        ticks: Flow<Unit> = emptyFlow()
+    ) = withContext(worker) {
+        require(source.info.id == sourceId)
+        check(subscription.tryLock()) { "An aircraft source is already being collected" }
+        try {
+            // Take ticks as timer notifications. A completed source also stops collection of ticks.
+            coroutineScope {
+                val timer = launch { ticks.collect { advanceTime() } }
+                try {
+                    source.observeAircraft(query).collect { accept(it) }
+                } finally {
+                    timer.cancel()
+                }
+            }
+        } finally {
+            subscription.unlock()
+        }
+    }
+
+    suspend fun accept(event: DataSourceEvent) = withContext(worker) {
+        mutex.withLock {
+            when (event) {
+                is DataSourceEvent.Snapshot -> if (event.data.sourceId == sourceId) ingest(event.data)
+                is DataSourceEvent.Failure -> if (event.sourceId == sourceId) {
+                    val previous = state.value
+                    val status = checkNotNull(previous.status)
+                    expire(now())
+                    val error = event.error
+                    val updated = if (status.lastError == error ||
+                        status.lastAttemptAt?.isAfter(error.occurredAt) == true
+                    ) status else status.copy(
+                        state = DataSourceState.DEGRADED,
+                        lastAttemptAt = error.occurredAt,
+                        lastError = error,
+                        consecutiveFailures = (status.consecutiveFailures.toLong() + 1).coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+                        lastResponseTimeMillis = null
+                    )
+                    publish(updated, previous.lastSuccessfulQuery, previous.reportedCount)
+                }
+            }
+        }
+    }
+
+    suspend fun advanceTime() = withContext(worker) {
+        mutex.withLock {
+            expire(now())
+            val previous = state.value
+            publish(checkNotNull(previous.status), previous.lastSuccessfulQuery, previous.reportedCount)
+        }
+    }
+
+    private fun now(): Instant {
+        elapsed = maxOf(elapsed, clock.now().elapsed)
+        return origin.utc.plus(elapsed.minus(origin.elapsed))
+    }
+
+    private fun ingest(snapshot: AircraftSnapshot) {
+        val now = now()
+        expire(now)
+        val valid = snapshot.aircraft.filter {
+            it.sourceId == sourceId && it.position?.updatedAt?.isAfter(now) != true && it.lastSeenAt?.isAfter(now) != true
+        }
+        val aliases = HashMap<String, MutableSet<String>>()
+        for ((key, track) in tracks) {
+            if (key.kind != TrackKeyKind.ICAO24) continue
+            aliases.getOrPut(track.latestObservation.identity.id) { HashSet() }.add(key.value)
+            track.positionObservation?.let { aliases.getOrPut(it.identity.id) { HashSet() }.add(key.value) }
+        }
+        for (observation in valid) {
+            observation.identity.icao24?.lowercase()?.let {
+                aliases.getOrPut(observation.identity.id) { HashSet() }.add(it)
+            }
+        }
+        val reported = HashSet<TrackKey>()
+        // Sort known identities first so a local key can be promoted before processing undated aliases.
+        for (observation in valid.sortedBy { it.identity.icao24 == null }) {
+            val identity = observation.identity
+            val known = aliases[identity.id].orEmpty()
+            val localKey = TrackKey(sourceId, TrackKeyKind.SOURCE_LOCAL, identity.id)
+            if (known.size > 1 && tracks.remove(localKey) != null) retire(localKey)
+            val icao = identity.icao24?.lowercase() ?: known.singleOrNull()
+            if (icao == null && known.size > 1) continue
+            val key = icao?.let { TrackKey(sourceId, TrackKeyKind.ICAO24, it) } ?: localKey
+            if (key != localKey && known.size == 1) promote(localKey, key)
+            reported.add(key)
+            update(key, observation, now)
+        }
+        expire(now)
+        val old = state.value
+        val status = checkNotNull(old.status)
+        if (snapshot.aircraft.isNotEmpty() && valid.isEmpty() ||
+            status.lastAttemptAt?.isAfter(snapshot.receivedAt) == true
+        ) {
+            // A malformed or superseded batch supplies no new count or source health.
+            publish(status, old.lastSuccessfulQuery, old.reportedCount)
+            return
+        }
+        publish(status.copy(
+            state = DataSourceState.ACTIVE,
+            lastAttemptAt = snapshot.receivedAt,
+            lastSuccessAt = snapshot.receivedAt,
+            lastError = null,
+            consecutiveFailures = 0,
+            lastResponseTimeMillis = null
+        ), snapshot.query, reported.size.takeUnless { snapshot.aircraft.isNotEmpty() && it == 0 })
+    }
+
+    private fun promote(local: TrackKey, canonical: TrackKey) {
+        val existing = tracks.remove(local)
+        if (existing != null) tracks.merge(canonical, existing, ::mergeTracks)
+        if (retired.remove(local) && canonical !in tracks) retire(canonical)
+    }
+
+    private fun update(key: TrackKey, observation: Aircraft, now: Instant) {
+        val old = tracks[key]
+        val dated = observation.position?.updatedAt ?: observation.lastSeenAt.takeIf { observation.position == null }
+        val fresh = dated != null && Duration.between(dated, now) < policy.freshFor
+        val position = observation.takeIf {
+            val fix = it.position ?: return@takeIf false
+            fix.updatedAt?.let { time -> Duration.between(time, now) < policy.retainFor } ?: true
+        }
+        val fixTime = position?.position?.updatedAt
+        val evidence = when {
+            fixTime != null -> fixTime
+            old?.positionObservation?.position?.updatedAt != null -> null
+            else -> dated
+        }
+        if (old == null) {
+            if ((!fresh && (dated != null || key in retired)) || tracks.size >= policy.maxTargets) return
+            retired.remove(key)
+            tracks[key] = TrackedAircraft(observation, position, evidence, now,
+                if (fresh) TrackState.CURRENT else TrackState.STALE)
+            return
+        }
+        if (old.state == TrackState.LOST && !fresh) return
+        val next = mergeTracks(old, TrackedAircraft(observation, position, evidence, old.trackedSince, old.state))
+        val updated = next.copy(state = classify(next, now))
+        if (updated != old) tracks[key] = updated
+    }
+
+    private fun mergeTracks(old: TrackedAircraft, candidate: TrackedAircraft): TrackedAircraft {
+        val observations = old.latestObservation
+        val next = candidate.latestObservation
+        val nextTime = next.lastSeenAt ?: next.position?.updatedAt
+        val oldTime = observations.lastSeenAt ?: observations.position?.updatedAt
+        val nextMetadata = if (next.copy(receivedAt = observations.receivedAt) != observations &&
+            (isNewer(nextTime, oldTime, next.receivedAt, observations.receivedAt) ||
+                nextTime == oldTime && next.receivedAt > observations.receivedAt)
+        ) next else observations
+        val currentFix = old.positionObservation
+        val nextFix = candidate.positionObservation
+        val position = when {
+            nextFix == null -> currentFix
+            currentFix == null -> nextFix
+            nextFix.position == currentFix.position && nextFix.motion == currentFix.motion -> currentFix
+            isNewer(nextFix.position?.updatedAt, currentFix.position?.updatedAt, nextFix.receivedAt, currentFix.receivedAt) -> nextFix
+            else -> currentFix
+        }
+        val evidence = if (position == null) later(old.lastObservedAt, candidate.lastObservedAt)
+        else position.position?.updatedAt
+        return old.copy(
+            latestObservation = nextMetadata,
+            positionObservation = position,
+            lastObservedAt = evidence,
+            trackedSince = minOf(old.trackedSince, candidate.trackedSince)
+        )
+    }
+
+    private fun later(first: Instant?, second: Instant?): Instant? = when {
+        first == null -> second
+        second == null -> first
+        else -> maxOf(first, second)
+    }
+
+    private fun isNewer(nextTime: Instant?, oldTime: Instant?, nextReceipt: Instant, oldReceipt: Instant): Boolean =
+        if (nextTime == null) oldTime == null && nextReceipt > oldReceipt
+        else oldTime == null || nextTime > oldTime
+
+    private fun classify(track: TrackedAircraft, now: Instant): TrackState {
+        val age = Duration.between(track.lastObservedAt ?: track.trackedSince, now)
+        return when {
+            age >= policy.lostAfter -> TrackState.LOST
+            track.lastObservedAt == null || age >= policy.freshFor -> TrackState.STALE
+            else -> TrackState.CURRENT
+        }
+    }
+
+    private fun expire(now: Instant) {
+        val iterator = tracks.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            val track = entry.value
+            if (Duration.between(track.lastObservedAt ?: track.trackedSince, now) >= policy.retainFor) {
+                retire(entry.key)
+                if (entry.key.kind == TrackKeyKind.ICAO24) {
+                    retire(TrackKey(sourceId, TrackKeyKind.SOURCE_LOCAL, track.latestObservation.identity.id))
+                }
+                iterator.remove()
+            } else {
+                val lifecycle = classify(track, now)
+                if (lifecycle != track.state) entry.setValue(track.copy(state = lifecycle))
+            }
+        }
+    }
+
+    private fun retire(key: TrackKey) {
+        if (retired.add(key) && retired.size > policy.maxTargets) retired.remove(retired.first())
+    }
+
+    private fun publish(status: DataSourceStatus, query: AircraftQuery?, reportedCount: Int?) {
+        val previous = state.value
+        if (status != previous.status || query != previous.lastSuccessfulQuery ||
+            reportedCount != previous.reportedCount || tracks != previous.targets
+        ) state.value = AirspaceSnapshot(status, query, reportedCount, tracks)
+    }
+}

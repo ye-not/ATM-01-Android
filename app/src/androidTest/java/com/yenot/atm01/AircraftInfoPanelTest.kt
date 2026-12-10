@@ -4,6 +4,8 @@ import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
@@ -15,7 +17,24 @@ import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.yenot.atm01.core.designsystem.theme.AtmTheme
 import com.yenot.atm01.core.domain.datasource.DataSourceState
+import com.yenot.atm01.core.domain.datasource.AircraftQuery
+import com.yenot.atm01.core.domain.datasource.AircraftSnapshot
+import com.yenot.atm01.core.domain.datasource.DataSourceEvent
+import com.yenot.atm01.core.domain.control.CommandRequest
+import com.yenot.atm01.core.domain.control.ControlCommand
+import com.yenot.atm01.core.domain.control.InputOrigin
+import com.yenot.atm01.core.domain.radar.RadarGesture
+import com.yenot.atm01.core.domain.radar.ScreenPoint
+import com.yenot.atm01.core.domain.tracking.AircraftTracker
+import com.yenot.atm01.core.domain.tracking.TrackingClock
+import com.yenot.atm01.core.domain.tracking.TrackingPolicy
+import com.yenot.atm01.core.domain.tracking.TrackingTime
 import com.yenot.atm01.core.domain.datasource.DataSourceStatus
+import com.yenot.atm01.core.domain.tracking.AirspaceSnapshot
+import com.yenot.atm01.core.domain.tracking.TrackKey
+import com.yenot.atm01.core.domain.tracking.TrackKeyKind
+import com.yenot.atm01.core.domain.tracking.TrackState
+import com.yenot.atm01.core.domain.tracking.TrackedAircraft
 import com.yenot.atm01.core.model.Aircraft
 import com.yenot.atm01.core.model.AircraftFlight
 import com.yenot.atm01.core.model.AircraftIdentity
@@ -24,12 +43,21 @@ import com.yenot.atm01.core.model.AircraftPosition
 import com.yenot.atm01.ui.main.AircraftInfoPanel
 import com.yenot.atm01.ui.main.MainScreen
 import com.yenot.atm01.ui.main.MainScreenState
+import com.yenot.atm01.ui.main.MainScreenViewModel
 import com.yenot.atm01.ui.main.RadarUiState
 import com.yenot.atm01.ui.main.SystemUiState
 import java.time.Instant
+import java.time.Duration
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertSame
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -42,6 +70,48 @@ class AircraftInfoPanelTest {
     private val activeSource = SystemUiState(sourceStatus = DataSourceStatus("test", DataSourceState.ACTIVE))
 
     @Test
+    fun trackerSnapshotsReachTheRadarAndSurviveCenterAndRangeChanges() = runBlocking {
+        val now = Instant.parse("2026-01-01T00:00:00Z")
+        val tracker = AircraftTracker(
+            "test",
+            TrackingPolicy(Duration.ofSeconds(10), Duration.ofSeconds(20), Duration.ofSeconds(30), 10),
+            TrackingClock { TrackingTime(now, Duration.ZERO) }
+        )
+        val model = withContext(Dispatchers.Main) {
+            MainScreenViewModel(MainScreenState(), airspace = tracker.snapshots)
+        }
+        try {
+            composeRule.setContent {
+                val state by model.state.collectAsState()
+                MainScreen(state, Modifier.fillMaxSize())
+            }
+            assertField("TRACKED", "---")
+            val query = AircraftQuery(55.0, 37.0, 100_000.0)
+            tracker.accept(DataSourceEvent.Snapshot(AircraftSnapshot("test", query, emptyList(), now)))
+            composeRule.waitUntil(5_000) { model.state.value.radar.airspace.reportedCount == 0 }
+            assertField("TRACKED", "0")
+
+            val target = Aircraft(
+                AircraftIdentity("test-navigation"), AircraftPosition(55.0, 37.0, updatedAt = now),
+                sourceId = "test", receivedAt = now
+            )
+            tracker.accept(DataSourceEvent.Snapshot(AircraftSnapshot("test", query, listOf(target), now)))
+            val published = tracker.snapshots.value
+            composeRule.waitUntil(5_000) { model.state.value.radar.airspace === published }
+            val before = model.state.value.radar
+            val gesture = RadarGesture(800.0, 400.0, ScreenPoint(400.0, 200.0), ScreenPoint(480.0, 220.0), 1)
+            model.dispatch(CommandRequest(ControlCommand.Radar.Transform(gesture), InputOrigin.TOUCHSCREEN, now))
+            val after = model.state.value.radar
+            assertNotEquals(before.navigation.center, after.navigation.center)
+            assertNotEquals(before.rangeMeters, after.rangeMeters)
+            assertSame(published, after.airspace)
+            assertField("TRACKED", "1")
+        } finally {
+            withContext(Dispatchers.Main) { model.viewModelScope.cancel() }
+        }
+    }
+
+    @Test
     fun standbyShowsAnUnknownCountAndUnknownSelection() {
         showScreen(MainScreenState())
 
@@ -52,7 +122,7 @@ class AircraftInfoPanelTest {
 
     @Test
     fun activeSourceWithNoAircraftShowsZero() {
-        showScreen(MainScreenState(system = activeSource))
+        showScreen(MainScreenState(radar = RadarUiState(airspace = AirspaceSnapshot(reportedCount = 0)), system = activeSource))
 
         composeRule.onNodeWithText("STANDBY").assertDoesNotExist()
         assertField("TRACKED", "0")
@@ -69,9 +139,14 @@ class AircraftInfoPanelTest {
             sourceId = "test",
             receivedAt = Instant.EPOCH
         )
+        val key = TrackKey(selected.sourceId, TrackKeyKind.ICAO24, "a1b2c3")
+        val track = TrackedAircraft(selected, selected, null, Instant.EPOCH, TrackState.STALE)
         showScreen(
             MainScreenState(
-                radar = RadarUiState(aircraft = listOf(selected), selectedAircraftId = selected.identity.id),
+                radar = RadarUiState(
+                    airspace = AirspaceSnapshot(reportedCount = 1, targets = mapOf(key to track)),
+                    selectedTrackKey = key
+                ),
                 system = activeSource
             )
         )

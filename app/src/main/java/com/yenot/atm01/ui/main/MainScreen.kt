@@ -19,6 +19,11 @@ import com.yenot.atm01.core.domain.control.InputAction
 import com.yenot.atm01.core.domain.datasource.DataSourceState
 import com.yenot.atm01.core.domain.datasource.DataSourceStatus
 import com.yenot.atm01.core.domain.settings.InstrumentSettings
+import com.yenot.atm01.core.domain.tracking.AirspaceSnapshot
+import com.yenot.atm01.core.domain.tracking.TrackKey
+import com.yenot.atm01.core.domain.tracking.TrackKeyKind
+import com.yenot.atm01.core.domain.tracking.TrackState
+import com.yenot.atm01.core.domain.tracking.TrackedAircraft
 import com.yenot.atm01.core.model.Aircraft
 import com.yenot.atm01.core.model.AircraftFlight
 import com.yenot.atm01.core.model.AircraftIdentity
@@ -72,7 +77,7 @@ private fun RadarAndAircraftPanel(
     onRadarInput: ((String, InputAction) -> Unit)?,
     settings: InstrumentSettings
 ) {
-    val trackedCount = state.radar.aircraftCount.takeIf { state.system.sourceStatus?.state == DataSourceState.ACTIVE }
+    val trackedCount = state.radar.airspace.trackedCount
     if (isLandscape) {
         Row(modifier) {
             RadarDisplay(state.radar, Modifier.weight(0.7f).fillMaxHeight(), onRadarInput)
@@ -140,9 +145,14 @@ private fun SelectedAircraftMainScreenPreview() {
         )
     }
     AtmTheme {
+        val key = TrackKey(aircraft.sourceId, TrackKeyKind.ICAO24, "a1b2c3")
+        val track = TrackedAircraft(aircraft, aircraft, aircraft.position?.updatedAt, aircraft.receivedAt, TrackState.CURRENT)
         MainScreen(
             MainScreenState(
-                radar = RadarUiState(aircraft = listOf(aircraft), selectedAircraftId = aircraft.identity.id),
+                radar = RadarUiState(
+                    airspace = AirspaceSnapshot(reportedCount = 1, targets = mapOf(key to track)),
+                    selectedTrackKey = key
+                ),
                 system = SystemUiState(sourceStatus = DataSourceStatus(aircraft.sourceId, DataSourceState.ACTIVE))
             ),
             Modifier.fillMaxSize()

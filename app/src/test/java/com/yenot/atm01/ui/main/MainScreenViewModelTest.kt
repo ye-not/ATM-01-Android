@@ -6,6 +6,11 @@ import com.yenot.atm01.core.domain.control.ControlCommand
 import com.yenot.atm01.core.domain.control.InputOrigin
 import com.yenot.atm01.core.domain.radar.RadarGesture
 import com.yenot.atm01.core.domain.radar.ScreenPoint
+import com.yenot.atm01.core.domain.tracking.AirspaceSnapshot
+import com.yenot.atm01.core.domain.tracking.TrackKey
+import com.yenot.atm01.core.domain.tracking.TrackKeyKind
+import com.yenot.atm01.core.domain.tracking.TrackState
+import com.yenot.atm01.core.domain.tracking.TrackedAircraft
 import com.yenot.atm01.core.model.Aircraft
 import com.yenot.atm01.core.model.AircraftIdentity
 import java.time.Instant
@@ -49,8 +54,8 @@ class MainScreenViewModelTest {
 
         assertEquals(MainScreenState(), initial)
         assertEquals(74_080.0, initial.radar.rangeMeters, 0.0)
-        assertTrue(initial.radar.aircraft.isEmpty())
-        assertNull(initial.radar.selectedAircraftId)
+        assertTrue(initial.radar.airspace.targets.isEmpty())
+        assertNull(initial.radar.selectedTrackKey)
     }
 
     @Test
@@ -116,8 +121,8 @@ class MainScreenViewModelTest {
 
         assertEquals(CommandResult.Executed, model.dispatch(clear))
         val cleared = model.state.value
-        assertNull(cleared.radar.selectedAircraftId)
-        assertEquals(listOf(aircraft), cleared.radar.aircraft)
+        assertNull(cleared.radar.selectedTrackKey)
+        assertEquals(aircraft, cleared.radar.airspace.targets.getValue(aircraftKey).latestObservation)
         assertEquals(CommandResult.Executed, model.dispatch(clear))
         assertEquals(cleared, model.state.value)
     }
@@ -154,7 +159,7 @@ class MainScreenViewModelTest {
         assertEquals(aircraft, model.state.value.radar.selectedAircraft)
         assertEquals(37_040.0, model.state.value.radar.rangeMeters, 0.0)
         assertEquals(CommandResult.Executed, model.dispatch(clear))
-        assertNull(model.state.value.radar.selectedAircraftId)
+        assertNull(model.state.value.radar.selectedTrackKey)
         assertEquals(37_040.0, model.state.value.radar.rangeMeters, 0.0)
     }
 
@@ -164,9 +169,16 @@ class MainScreenViewModelTest {
         receivedAt = Instant.EPOCH
     )
 
+    private val aircraftKey = TrackKey("test", TrackKeyKind.SOURCE_LOCAL, "test-aircraft")
+
     private fun modelWithAircraft(selectedAircraftId: String? = null) = MainScreenViewModel(
         MainScreenState(
-            radar = RadarUiState(aircraft = listOf(aircraft), selectedAircraftId = selectedAircraftId)
+            radar = RadarUiState(
+                airspace = AirspaceSnapshot(reportedCount = 1, targets = mapOf(
+                    aircraftKey to TrackedAircraft(aircraft, null, null, Instant.EPOCH, TrackState.STALE)
+                )),
+                selectedTrackKey = aircraftKey.takeIf { selectedAircraftId == aircraft.identity.id }
+            )
         )
     )
 

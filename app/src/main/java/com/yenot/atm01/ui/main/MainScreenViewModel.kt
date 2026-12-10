@@ -13,6 +13,7 @@ import com.yenot.atm01.core.domain.radar.UUEE_REFERENCE
 import com.yenot.atm01.core.domain.radar.transform
 import com.yenot.atm01.core.domain.settings.InstrumentSettings
 import com.yenot.atm01.core.domain.settings.SettingsRepository
+import com.yenot.atm01.core.domain.tracking.AirspaceSnapshot
 import com.yenot.atm01.ui.settings.SettingsDraft
 import com.yenot.atm01.ui.settings.SettingsEditorState
 import com.yenot.atm01.ui.diagnostics.SettingsReadHealth
@@ -26,7 +27,8 @@ import kotlinx.coroutines.sync.withLock
 
 class MainScreenViewModel internal constructor(
     initialState: MainScreenState,
-    private val settingsRepository: SettingsRepository? = null
+    private val settingsRepository: SettingsRepository? = null,
+    airspace: StateFlow<AirspaceSnapshot>? = null
 ) : ViewModel() {
 
     constructor() : this(MainScreenState())
@@ -50,6 +52,20 @@ class MainScreenViewModel internal constructor(
     private var zoomChangedBeforeStartupRange = false
 
     init {
+        if (airspace != null) {
+            viewModelScope.launch {
+                airspace.collect { snapshot ->
+                    radarStateMutex.withLock {
+                        val current = mutableState.value
+                        val selection = current.radar.selectedTrackKey?.takeIf { it in snapshot.targets }
+                        mutableState.value = current.copy(
+                            radar = current.radar.copy(airspace = snapshot, selectedTrackKey = selection),
+                            system = current.system.copy(sourceStatus = snapshot.status)
+                        )
+                    }
+                }
+            }
+        }
         if (settingsRepository != null) {
             viewModelScope.launch {
                 settingsRepository.snapshots.collect { snapshot ->
@@ -154,13 +170,14 @@ class MainScreenViewModel internal constructor(
                 ControlCommand.Radar.Recenter -> radar.copy(navigation = radar.navigation.copy(center = radar.navigation.reference))
 
                 is ControlCommand.Radar.SelectAircraft -> {
-                    if (radar.aircraft.none { it.identity.id == command.aircraftId }) {
-                        return@withLock CommandResult.Rejected("Aircraft is not in the current radar state")
-                    }
-                    radar.copy(selectedAircraftId = command.aircraftId)
+                    val track = radar.airspace.targets.entries.singleOrNull { (key, target) ->
+                        val observation = target.latestObservation
+                        observation.identity.id == command.aircraftId || key.value == command.aircraftId
+                    } ?: return@withLock CommandResult.Rejected("Aircraft identifier is missing or ambiguous")
+                    radar.copy(selectedTrackKey = track.key)
                 }
 
-                ControlCommand.Radar.ClearSelection -> radar.copy(selectedAircraftId = null)
+                ControlCommand.Radar.ClearSelection -> radar.copy(selectedTrackKey = null)
                 else -> return@withLock CommandResult.Unsupported
             }
 
