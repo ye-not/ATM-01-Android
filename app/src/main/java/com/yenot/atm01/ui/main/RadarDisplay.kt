@@ -18,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -45,9 +46,16 @@ import com.yenot.atm01.core.designsystem.theme.AtmTypography
 import com.yenot.atm01.core.domain.control.InputAction
 import com.yenot.atm01.core.domain.control.RadarInputMapper
 import com.yenot.atm01.core.domain.radar.RadarViewport
+import com.yenot.atm01.core.domain.radar.RadarGeometry
+import com.yenot.atm01.core.domain.radar.PreparedRadarTargets
+import com.yenot.atm01.core.domain.radar.prepareTargets
+import com.yenot.atm01.core.domain.tracking.TrackKey
 import com.yenot.atm01.core.model.GeoPoint
 import java.util.Locale
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 
 private const val RING_COUNT = 4
 
@@ -55,7 +63,9 @@ private const val RING_COUNT = 4
 fun RadarDisplay(
     state: RadarUiState,
     modifier: Modifier = Modifier,
-    onRadarInput: ((String, InputAction) -> Unit)? = null
+    onRadarInput: ((String, InputAction) -> Unit)? = null,
+    confirmedEmergencies: Set<TrackKey> = emptySet(),
+    testData: Boolean = false
 ) {
     val locale = LocalConfiguration.current.locales[0]
     val ranges = remember(state.rangeMeters, state.distanceUnit, locale) {
@@ -109,7 +119,7 @@ fun RadarDisplay(
             }
         }
 
-        RadarScope(ranges, state.rangeMeters, onRadarInput, Modifier.weight(1f).fillMaxWidth())
+        RadarScope(ranges, state, onRadarInput, confirmedEmergencies, testData, Modifier.weight(1f).fillMaxWidth())
     }
 }
 
@@ -151,8 +161,10 @@ private fun RadarCoordinate(label: String, point: GeoPoint) {
 @Composable
 private fun RadarScope(
     ranges: List<String>,
-    rangeMeters: Double,
+    state: RadarUiState,
     onRadarInput: ((String, InputAction) -> Unit)?,
+    confirmedEmergencies: Set<TrackKey>,
+    testData: Boolean,
     modifier: Modifier
 ) {
     var size by remember { mutableStateOf(IntSize.Zero) }
@@ -160,10 +172,25 @@ private fun RadarScope(
     val gestures = if (onRadarInput == null) Modifier else Modifier.radarGestures { gesture ->
         sendInput?.invoke(RadarInputMapper.SURFACE, InputAction.MoveRadar(gesture))
     }
-    val viewport = remember(size, rangeMeters) {
-        if (size.width > 0 && size.height > 0) RadarViewport(size.width.toDouble(), size.height.toDouble(), rangeMeters)
+    val geometry = remember(size, state.rangeMeters, state.navigation.center) {
+        if (size.width > 0 && size.height > 0) {
+            RadarGeometry(state.navigation.center, size.width.toDouble(), size.height.toDouble(), state.rangeMeters)
+        }
         else null
     }
+    val airspace = state.airspace
+    val sourceId = airspace.status?.sourceId
+    var prepared by remember { mutableStateOf<PreparedRadarTargets?>(null) }
+    LaunchedEffect(geometry, airspace, confirmedEmergencies) {
+        val previous = prepared
+        val next = if (geometry == null || airspace.targets.isEmpty()) null else withContext(Dispatchers.Default) {
+            geometry.prepareTargets(airspace, confirmedEmergencies, previous)
+        }
+        ensureActive()
+        prepared = next
+    }
+    val marks = if (airspace.targets.isEmpty()) emptyList() else prepared?.marksFor(geometry, sourceId).orEmpty()
+    val viewport = geometry?.viewport
     Box(modifier.clipToBounds().onSizeChanged { size = it }.testTag("radarViewport").then(gestures),
         contentAlignment = Alignment.Center) {
         if (viewport != null) {
@@ -178,6 +205,15 @@ private fun RadarScope(
                 val ring = radius * (index + 1) / RING_COUNT
                 RadarLabel(range, ring * 0.8660254, -ring * 0.5)
             }
+            if (marks.isNotEmpty()) AircraftSymbols(marks, Modifier.matchParentSize().testTag("aircraftSymbols"))
+        }
+        if (testData) {
+            Text(
+                "TEST DATA · ${marks.size}/${state.airspace.targets.size} VISIBLE",
+                Modifier.align(Alignment.TopEnd).background(AtmColors.RadarBackground).padding(AtmDimensions.SpaceXs),
+                color = AtmColors.Caution,
+                style = AtmTypography.InstrumentLabel
+            )
         }
     }
 }

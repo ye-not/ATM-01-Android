@@ -13,7 +13,7 @@ class RadarGeometry(
     widthPixels: Double,
     heightPixels: Double,
     rangeMeters: Double,
-    geodesy: Geodesy = SphericalGeodesy
+    internal val geodesy: Geodesy = SphericalGeodesy
 ) {
     val projection = AzimuthalEquidistantProjection(center, geodesy)
     val viewport = RadarViewport(widthPixels, heightPixels, rangeMeters)

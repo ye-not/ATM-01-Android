@@ -39,7 +39,9 @@ fun MainScreen(
     onRadarInput: ((String, InputAction) -> Unit)? = null,
     settings: InstrumentSettings = InstrumentSettings(),
     onSettings: (() -> Unit)? = null,
-    onDiagnostics: (() -> Unit)? = null
+    onDiagnostics: (() -> Unit)? = null,
+    confirmedEmergencies: Set<TrackKey> = emptySet(),
+    testData: Boolean = false
 ) {
     val indicators = state.system.toIndicators()
     BoxWithConstraints(modifier.background(AtmColors.Background)) {
@@ -55,7 +57,8 @@ fun MainScreen(
                 onSettings = onSettings,
                 onDiagnostics = onDiagnostics
             )
-            RadarAndAircraftPanel(state, isLandscape, Modifier.weight(1f).fillMaxWidth(), onRadarInput, settings)
+            RadarAndAircraftPanel(state, isLandscape, Modifier.weight(1f).fillMaxWidth(), onRadarInput, settings,
+                confirmedEmergencies, testData)
             SystemStatusBar(
                 indicators = indicators,
                 versionName = versionName,
@@ -75,12 +78,14 @@ private fun RadarAndAircraftPanel(
     isLandscape: Boolean,
     modifier: Modifier,
     onRadarInput: ((String, InputAction) -> Unit)?,
-    settings: InstrumentSettings
+    settings: InstrumentSettings,
+    confirmedEmergencies: Set<TrackKey>,
+    testData: Boolean
 ) {
     val trackedCount = state.radar.airspace.trackedCount
     if (isLandscape) {
         Row(modifier) {
-            RadarDisplay(state.radar, Modifier.weight(0.7f).fillMaxHeight(), onRadarInput)
+            RadarDisplay(state.radar, Modifier.weight(0.7f).fillMaxHeight(), onRadarInput, confirmedEmergencies, testData)
             AircraftInfoPanel(
                 trackedCount,
                 state.radar.selectedAircraft,
@@ -94,7 +99,7 @@ private fun RadarAndAircraftPanel(
         }
     } else {
         Column(modifier) {
-            RadarDisplay(state.radar, Modifier.weight(1f).fillMaxWidth(), onRadarInput)
+            RadarDisplay(state.radar, Modifier.weight(1f).fillMaxWidth(), onRadarInput, confirmedEmergencies, testData)
             AircraftInfoPanel(
                 trackedCount,
                 state.radar.selectedAircraft,
