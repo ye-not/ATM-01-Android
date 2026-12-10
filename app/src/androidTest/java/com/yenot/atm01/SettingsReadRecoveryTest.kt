@@ -113,12 +113,12 @@ class SettingsReadRecoveryTest {
 
     @Test
     fun rejectedCommandAndZoomAtLimitDoNotPreventStartupRange() =
-        withModel(MainScreenState(radar = RadarUiState(rangeMeters = 5 * METERS_PER_NAUTICAL_MILE))) { reads, model ->
+        withModel(MainScreenState(radar = RadarUiState(rangeMeters = METERS_PER_NAUTICAL_MILE))) { reads, model ->
             reads.failFirstRead(model)
             val unknownAircraft = request(ControlCommand.Radar.SelectAircraft("unknown"), InputOrigin.TOUCHSCREEN)
             assertTrue(model.dispatch(unknownAircraft) is CommandResult.Rejected)
             assertEquals(CommandResult.Executed, model.dispatch(zoom(1, InputOrigin.HARDWARE)))
-            assertRadarRange(5, model)
+            assertRadarRange(1, model)
 
             val saved = settingsAt(80)
             reads.publish(saved)

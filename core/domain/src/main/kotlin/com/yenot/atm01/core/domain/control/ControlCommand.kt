@@ -1,5 +1,7 @@
 package com.yenot.atm01.core.domain.control
 
+import com.yenot.atm01.core.domain.radar.RadarGesture
+
 sealed interface ControlCommand {
 
     sealed interface Radar : ControlCommand {
@@ -13,6 +15,8 @@ sealed interface ControlCommand {
         }
 
         data object Recenter : Radar
+
+        data class Transform(val gesture: RadarGesture) : Radar
 
         data class SelectAircraft(
             val aircraftId: String

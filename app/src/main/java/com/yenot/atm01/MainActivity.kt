@@ -32,9 +32,11 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.yenot.atm01.core.designsystem.theme.AtmTheme
-import com.yenot.atm01.core.domain.control.CommandRequest
-import com.yenot.atm01.core.domain.control.ControlCommand
+import com.yenot.atm01.core.domain.control.InputAction
+import com.yenot.atm01.core.domain.control.InputEvent
+import com.yenot.atm01.core.domain.control.InputMappingResult
 import com.yenot.atm01.core.domain.control.InputOrigin
+import com.yenot.atm01.core.domain.control.RadarInputMapper
 import com.yenot.atm01.data.diagnostics.NetworkDiagnostics
 import com.yenot.atm01.data.diagnostics.observeDefaultNetwork
 import com.yenot.atm01.data.diagnostics.readDeviceDiagnostics
@@ -113,7 +115,7 @@ class MainActivity : ComponentActivity() {
                             state = state.copy(system = state.system.withNetwork(network)),
                             modifier = contentModifier,
                             versionName = packageInfo.versionName,
-                            onZoom = ::requestRadarZoom,
+                            onRadarInput = ::requestRadarInput,
                             settings = settings,
                             onSettings = viewModel::openSettings,
                             onDiagnostics = { diagnosticsOpen = true }
@@ -144,12 +146,10 @@ class MainActivity : ComponentActivity() {
         super.onPause()
     }
 
-    private fun requestRadarZoom(steps: Int) {
-        val request = CommandRequest(
-            command = ControlCommand.Radar.ChangeZoom(steps),
-            origin = InputOrigin.TOUCHSCREEN,
-            requestedAt = Instant.now()
-        )
-        lifecycleScope.launch { viewModel.dispatch(request) }
+    private fun requestRadarInput(controlId: String, action: InputAction) {
+        val mapping = RadarInputMapper.map(InputEvent(controlId, InputOrigin.TOUCHSCREEN, action, Instant.now()))
+        if (mapping is InputMappingResult.Mapped) {
+            lifecycleScope.launch { viewModel.dispatch(mapping.request) }
+        }
     }
 }

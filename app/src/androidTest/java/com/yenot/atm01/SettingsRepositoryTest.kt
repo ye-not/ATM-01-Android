@@ -31,10 +31,36 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class SettingsRepositoryTest {
     @Test
+    fun mapsTheLegacyNauticalRangeToTheStoredMetricUnitWithoutDiscardingSettings() = runBlocking {
+        withFile { file ->
+            val job = SupervisorJob()
+            try {
+                val store = PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.IO + job)) { file }
+                store.edit {
+                    it[doublePreferencesKey("center_latitude_degrees")] = 35.0
+                    it[doublePreferencesKey("center_longitude_degrees")] = -150.0
+                    it[doublePreferencesKey("initial_range_meters")] = 74_080.0
+                    it[stringPreferencesKey("distance_unit")] = "KM"
+                    it[booleanPreferencesKey("keep_screen_on")] = false
+                }
+                val migrated = DataStoreSettingsRepository(store).settings.first()
+                assertEquals(InstrumentSettings(
+                    observationCenter = ObservationCenter(35.0, -150.0),
+                    initialRangeMeters = 80_000.0,
+                    distanceUnit = DistanceUnit.KM,
+                    keepScreenOn = false
+                ), migrated)
+                assertEquals(74_080.0, store.data.first()[doublePreferencesKey("initial_range_meters")])
+            } finally {
+                job.cancelAndJoin()
+            }
+        }
+    }
+    @Test
     fun defaultValuesAndEveryFieldSurviveReopeningTheStore() = runBlocking {
         val configured = InstrumentSettings(
             observationCenter = ObservationCenter(0.0, 22.0),
-            initialRangeMeters = 37_040.0,
+            initialRangeMeters = 40_000.0,
             distanceUnit = DistanceUnit.KM,
             altitudeUnit = AltitudeUnit.M,
             speedUnit = SpeedUnit.KMH,

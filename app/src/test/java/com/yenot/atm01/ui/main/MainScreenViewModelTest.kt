@@ -4,6 +4,8 @@ import com.yenot.atm01.core.domain.control.CommandRequest
 import com.yenot.atm01.core.domain.control.CommandResult
 import com.yenot.atm01.core.domain.control.ControlCommand
 import com.yenot.atm01.core.domain.control.InputOrigin
+import com.yenot.atm01.core.domain.radar.RadarGesture
+import com.yenot.atm01.core.domain.radar.ScreenPoint
 import com.yenot.atm01.core.model.Aircraft
 import com.yenot.atm01.core.model.AircraftIdentity
 import java.time.Instant
@@ -14,6 +16,32 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MainScreenViewModelTest {
+    @Test
+    fun gestureAndHardwareRecenterChangeOnlyTheLiveNavigationState() = runBlocking {
+        val model = MainScreenViewModel()
+        val initial = model.state.value.radar
+        val gesture = RadarGesture(800.0, 400.0, ScreenPoint(300.0, 180.0), ScreenPoint(400.0, 220.0), 1)
+        assertEquals(CommandResult.Executed, model.dispatch(request(ControlCommand.Radar.Transform(gesture))))
+        val moved = model.state.value.radar
+        assertTrue(moved.navigation.center != initial.navigation.center)
+        assertEquals(initial.navigation.reference, moved.navigation.reference)
+        assertNull(moved.navigation.home)
+        assertEquals(37_040.0, moved.rangeMeters, 0.0)
+        assertEquals(CommandResult.Executed, model.dispatch(request(ControlCommand.Radar.Recenter, InputOrigin.HARDWARE)))
+        assertEquals(initial.navigation, model.state.value.radar.navigation)
+        assertEquals(moved.rangeMeters, model.state.value.radar.rangeMeters, 0.0)
+    }
+
+    @Test
+    fun pinchAccumulatesAndRequiresAFullOppositeStepToReverse() {
+        val pinch = RadarPinchSteps()
+        assertEquals(0, pinch.add(1.1))
+        assertEquals(0, pinch.add(1.1))
+        assertEquals(1, pinch.add(1.05))
+        assertEquals(0, pinch.add(0.97))
+        assertEquals(0, pinch.add(0.95))
+        assertEquals(-1, pinch.add(0.8))
+    }
 
     @Test
     fun startsWithDefaultScreenState() {
@@ -46,9 +74,9 @@ class MainScreenViewModelTest {
     fun clampsZoomAtBothEnds() = runBlocking {
         val model = MainScreenViewModel()
 
-        model.assertZoom(4, 9_260.0)
-        model.assertZoom(1, 9_260.0)
-        model.assertZoom(-7, 592_640.0)
+        model.assertZoom(5, 1_852.0)
+        model.assertZoom(1, 1_852.0)
+        model.assertZoom(-8, 592_640.0)
         model.assertZoom(-1, 592_640.0)
     }
 
@@ -57,7 +85,7 @@ class MainScreenViewModelTest {
         val model = MainScreenViewModel()
 
         model.assertZoom(Int.MIN_VALUE, 592_640.0)
-        model.assertZoom(Int.MAX_VALUE, 9_260.0)
+        model.assertZoom(Int.MAX_VALUE, 1_852.0)
     }
 
     @Test
@@ -99,7 +127,6 @@ class MainScreenViewModelTest {
         val model = modelWithAircraft(selectedAircraftId = aircraft.identity.id)
         val before = model.state.value
         val unsupported = listOf(
-            ControlCommand.Radar.Recenter,
             ControlCommand.System.SetBrightness(30),
             ControlCommand.System.OpenServiceMenu,
             ControlCommand.System.CloseServiceMenu

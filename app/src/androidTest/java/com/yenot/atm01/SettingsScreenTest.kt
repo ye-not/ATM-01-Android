@@ -44,6 +44,8 @@ class SettingsScreenTest {
             composeRule.onNodeWithText("APPLY").performClick()
             waitForText("SETTINGS")
             assertEquals(ObservationCenter(-33.45, 70.5), runBlocking { repository.settings.first() }.observationCenter)
+            waitForText("REFERENCE -33.45000, 70.50000")
+            waitForText("CENTER -33.45000, 70.50000")
 
             open()
             field("Longitude").performTextReplacement("90")
@@ -56,6 +58,29 @@ class SettingsScreenTest {
             assertEquals(DistanceUnit.NM, runBlocking { repository.settings.first() }.distanceUnit)
             assertEquals(ObservationCenter(-33.45, 70.5), runBlocking { repository.settings.first() }.observationCenter)
         }
+        ActivityScenario.launch(MainActivity::class.java).use {
+            waitForText("CENTER -33.45000, 70.50000")
+            waitForText("REFERENCE -33.45000, 70.50000")
+        }
+    }
+
+    @Test
+    fun metricRangeStepsAndBoundariesUseTheSavedMetricScale() = withSettings {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            open()
+            choose("Distance: NM", "KM")
+            composeRule.onNodeWithText("APPLY").performClick()
+            waitForText("80 KM")
+            val zoomIn = composeRule.onNodeWithContentDescription("Zoom radar in")
+            val zoomOut = composeRule.onNodeWithContentDescription("Zoom radar out")
+            repeat(5) { zoomIn.performClick() }
+            zoomIn.assertIsNotEnabled()
+            for (range in listOf(2, 4, 10, 20, 40, 80, 160, 320, 640)) {
+                composeRule.onAllNodesWithText("$range KM").assertCountEquals(2)
+                if (range != 640) zoomOut.performClick()
+            }
+            zoomOut.assertIsNotEnabled()
+        }
     }
 
     @Test
@@ -66,11 +91,11 @@ class SettingsScreenTest {
             choose("Altitude: FT", "M")
             choose("Speed: KT", "KMH")
             choose("Vertical speed: FPM", "MPS")
-            choose("Initial range: 74.08 KM", "37.04 KM")
+            choose("Initial range: 80 KM", "40 KM")
             composeRule.onNodeWithText("Fullscreen").performScrollTo().performClick()
             composeRule.onNodeWithText("APPLY").performClick()
-            waitForText("74.08 KM")
-            composeRule.onAllNodesWithText("74.08 KM").assertCountEquals(2)
+            waitForText("80 KM")
+            composeRule.onAllNodesWithText("80 KM").assertCountEquals(2)
             val saved = runBlocking { repository.settings.first() }
             assertEquals(AltitudeUnit.M, saved.altitudeUnit)
             assertEquals(SpeedUnit.KMH, saved.speedUnit)
@@ -78,8 +103,8 @@ class SettingsScreenTest {
             assertEquals(false, saved.immersiveMode)
         }
         ActivityScenario.launch(MainActivity::class.java).use {
-            waitForText("37.04 KM")
-            composeRule.onAllNodesWithText("37.04 KM").assertCountEquals(2)
+            waitForText("40 KM")
+            composeRule.onAllNodesWithText("40 KM").assertCountEquals(2)
             open()
             composeRule.onNodeWithText("RESET DEFAULTS").performClick()
             composeRule.onNodeWithText("Reset to defaults?").assertExists()

@@ -95,10 +95,11 @@ private fun Preferences.toSettings(): InstrumentSettings {
         null
     }
     val retention = this[Keys.retention]?.let { runCatching { Duration.parse(it) }.getOrNull() }
+    val distanceUnit = enumOrDefault(Keys.distance, defaults.distanceUnit)
     return InstrumentSettings(
         observationCenter = center,
-        initialRangeMeters = this[Keys.range]?.takeIf { it in RadarRanges } ?: defaults.initialRangeMeters,
-        distanceUnit = enumOrDefault(Keys.distance, defaults.distanceUnit),
+        initialRangeMeters = RadarRanges.storedMeters(this[Keys.range], distanceUnit),
+        distanceUnit = distanceUnit,
         altitudeUnit = enumOrDefault(Keys.altitude, defaults.altitudeUnit),
         speedUnit = enumOrDefault(Keys.speed, defaults.speedUnit),
         verticalSpeedUnit = enumOrDefault(Keys.verticalSpeed, defaults.verticalSpeedUnit),

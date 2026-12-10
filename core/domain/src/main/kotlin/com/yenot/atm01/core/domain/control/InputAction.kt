@@ -1,5 +1,7 @@
 package com.yenot.atm01.core.domain.control
 
+import com.yenot.atm01.core.domain.radar.RadarGesture
+
 sealed interface InputAction {
 
     data object Press : InputAction
@@ -31,4 +33,6 @@ sealed interface InputAction {
     }
 
     data object Tap : InputAction
+
+    data class MoveRadar(val gesture: RadarGesture) : InputAction
 }

@@ -15,6 +15,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import com.yenot.atm01.core.designsystem.theme.AtmColors
 import com.yenot.atm01.core.designsystem.theme.AtmDimensions
 import com.yenot.atm01.core.designsystem.theme.AtmTheme
+import com.yenot.atm01.core.domain.control.InputAction
 import com.yenot.atm01.core.domain.datasource.DataSourceState
 import com.yenot.atm01.core.domain.datasource.DataSourceStatus
 import com.yenot.atm01.core.domain.settings.InstrumentSettings
@@ -30,7 +31,7 @@ fun MainScreen(
     state: MainScreenState,
     modifier: Modifier = Modifier,
     versionName: String? = null,
-    onZoom: ((Int) -> Unit)? = null,
+    onRadarInput: ((String, InputAction) -> Unit)? = null,
     settings: InstrumentSettings = InstrumentSettings(),
     onSettings: (() -> Unit)? = null,
     onDiagnostics: (() -> Unit)? = null
@@ -49,7 +50,7 @@ fun MainScreen(
                 onSettings = onSettings,
                 onDiagnostics = onDiagnostics
             )
-            RadarAndAircraftPanel(state, isLandscape, Modifier.weight(1f).fillMaxWidth(), onZoom, settings)
+            RadarAndAircraftPanel(state, isLandscape, Modifier.weight(1f).fillMaxWidth(), onRadarInput, settings)
             SystemStatusBar(
                 indicators = indicators,
                 versionName = versionName,
@@ -68,13 +69,13 @@ private fun RadarAndAircraftPanel(
     state: MainScreenState,
     isLandscape: Boolean,
     modifier: Modifier,
-    onZoom: ((Int) -> Unit)?,
+    onRadarInput: ((String, InputAction) -> Unit)?,
     settings: InstrumentSettings
 ) {
     val trackedCount = state.radar.aircraftCount.takeIf { state.system.sourceStatus?.state == DataSourceState.ACTIVE }
     if (isLandscape) {
         Row(modifier) {
-            RadarDisplay(state.radar, Modifier.weight(0.7f).fillMaxHeight(), onZoom, settings.distanceUnit)
+            RadarDisplay(state.radar, Modifier.weight(0.7f).fillMaxHeight(), onRadarInput)
             AircraftInfoPanel(
                 trackedCount,
                 state.radar.selectedAircraft,
@@ -88,7 +89,7 @@ private fun RadarAndAircraftPanel(
         }
     } else {
         Column(modifier) {
-            RadarDisplay(state.radar, Modifier.weight(1f).fillMaxWidth(), onZoom, settings.distanceUnit)
+            RadarDisplay(state.radar, Modifier.weight(1f).fillMaxWidth(), onRadarInput)
             AircraftInfoPanel(
                 trackedCount,
                 state.radar.selectedAircraft,

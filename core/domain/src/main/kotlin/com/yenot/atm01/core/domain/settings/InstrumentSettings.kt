@@ -15,8 +15,8 @@ enum class VerticalSpeedUnit { FPM, MPS }
 
 data class InstrumentSettings(
     val observationCenter: ObservationCenter? = null,
-    val initialRangeMeters: Double = RadarRanges.DEFAULT_METERS,
     val distanceUnit: DistanceUnit = DistanceUnit.NM,
+    val initialRangeMeters: Double = RadarRanges.closestMeters(RadarRanges.DEFAULT_METERS, distanceUnit),
     val altitudeUnit: AltitudeUnit = AltitudeUnit.FT,
     val speedUnit: SpeedUnit = SpeedUnit.KT,
     val verticalSpeedUnit: VerticalSpeedUnit = VerticalSpeedUnit.FPM,
@@ -25,7 +25,7 @@ data class InstrumentSettings(
     val keepScreenOn: Boolean = true
 ) {
     init {
-        require(initialRangeMeters in RadarRanges)
+        require(initialRangeMeters in RadarRanges.optionsMeters(distanceUnit))
         require(!historyRetention.isNegative && !historyRetention.isZero)
     }
 }

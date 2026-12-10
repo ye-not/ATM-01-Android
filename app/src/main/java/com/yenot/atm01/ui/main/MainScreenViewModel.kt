@@ -9,6 +9,8 @@ import com.yenot.atm01.core.domain.control.CommandResult
 import com.yenot.atm01.core.domain.control.ControlCommand
 import com.yenot.atm01.core.domain.control.DefaultCommandDispatcher
 import com.yenot.atm01.core.domain.control.RadarRanges
+import com.yenot.atm01.core.domain.radar.UUEE_REFERENCE
+import com.yenot.atm01.core.domain.radar.transform
 import com.yenot.atm01.core.domain.settings.InstrumentSettings
 import com.yenot.atm01.core.domain.settings.SettingsRepository
 import com.yenot.atm01.ui.settings.SettingsDraft
@@ -48,12 +50,11 @@ class MainScreenViewModel internal constructor(
     private var zoomChangedBeforeStartupRange = false
 
     init {
-        require(initialState.radar.rangeMeters in RadarRanges)
         if (settingsRepository != null) {
             viewModelScope.launch {
                 settingsRepository.snapshots.collect { snapshot ->
                     val saved = snapshot.settings
-                    if (snapshot.available) resolveStartupRange(saved.initialRangeMeters)
+                    if (snapshot.available) applyRadarSettings(saved)
                     mutableSettings.value = saved
                     mutableSettingsAvailable.value = snapshot.available
                     mutableSettingsHealth.value = mutableSettingsHealth.value.afterRead(snapshot.available)
@@ -68,13 +69,24 @@ class MainScreenViewModel internal constructor(
 
     suspend fun dispatch(request: CommandRequest): CommandResult = dispatcher.dispatch(request)
 
-    private suspend fun resolveStartupRange(rangeMeters: Double) = radarStateMutex.withLock {
-        if (startupRangeResolved) return@withLock
-        startupRangeResolved = true
-        if (!zoomChangedBeforeStartupRange) {
-            val current = mutableState.value
-            mutableState.value = current.copy(radar = current.radar.copy(rangeMeters = rangeMeters))
+    private suspend fun applyRadarSettings(settings: InstrumentSettings) = radarStateMutex.withLock {
+        val current = mutableState.value
+        val radar = current.radar
+        val range = if (!startupRangeResolved && !zoomChangedBeforeStartupRange) {
+            settings.initialRangeMeters
+        } else {
+            RadarRanges.closestMeters(radar.rangeMeters, settings.distanceUnit)
         }
+        startupRangeResolved = true
+        val reference = settings.observationCenter?.coordinates ?: UUEE_REFERENCE
+        val navigation = radar.navigation.let {
+            if (reference == it.reference) it else it.copy(reference = reference, center = reference)
+        }
+        mutableState.value = current.copy(radar = radar.copy(
+            rangeMeters = range,
+            distanceUnit = settings.distanceUnit,
+            navigation = navigation
+        ))
     }
 
     internal fun openSettings() {
@@ -127,12 +139,19 @@ class MainScreenViewModel internal constructor(
             val radar = current.radar
             val updatedRadar = when (val command = request.command) {
                 is ControlCommand.Radar.ChangeZoom -> {
-                    val range = RadarRanges.change(radar.rangeMeters, command.steps)
-                    if (!startupRangeResolved && range != radar.rangeMeters) {
-                        zoomChangedBeforeStartupRange = true
-                    }
-                    radar.copy(rangeMeters = range)
+                    radar.copy(rangeMeters = RadarRanges.change(radar.rangeMeters, command.steps, radar.distanceUnit))
                 }
+
+                is ControlCommand.Radar.Transform -> {
+                    val gesture = command.gesture
+                    val range = RadarRanges.change(radar.rangeMeters, gesture.zoomSteps, radar.distanceUnit)
+                    if (gesture.zoomSteps != 0 && range == radar.rangeMeters) return@withLock CommandResult.Executed
+                    val navigation = radar.navigation.transform(gesture, radar.rangeMeters, range)
+                        ?: return@withLock CommandResult.Rejected("Invalid radar transform")
+                    radar.copy(rangeMeters = range, navigation = navigation)
+                }
+
+                ControlCommand.Radar.Recenter -> radar.copy(navigation = radar.navigation.copy(center = radar.navigation.reference))
 
                 is ControlCommand.Radar.SelectAircraft -> {
                     if (radar.aircraft.none { it.identity.id == command.aircraftId }) {
@@ -145,6 +164,9 @@ class MainScreenViewModel internal constructor(
                 else -> return@withLock CommandResult.Unsupported
             }
 
+            if (!startupRangeResolved && updatedRadar.rangeMeters != radar.rangeMeters) {
+                zoomChangedBeforeStartupRange = true
+            }
             mutableState.value = current.copy(radar = updatedRadar)
             CommandResult.Executed
         }

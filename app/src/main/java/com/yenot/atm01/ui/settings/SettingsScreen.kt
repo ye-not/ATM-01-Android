@@ -154,7 +154,7 @@ private fun RadarConfiguration(draft: SettingsDraft, enabled: Boolean, onEdit: (
         }
         draft.coordinateError?.let { Text(it, color = AtmColors.Warning, style = AtmTypography.Status) }
         SettingChoice(
-            "Initial range", draft.values.initialRangeMeters, RadarRanges.optionsMeters(), enabled,
+            "Initial range", draft.values.initialRangeMeters, RadarRanges.optionsMeters(draft.values.distanceUnit), enabled,
             label = { formatRadarDistance(it, draft.values.distanceUnit, Locale.US) }
         ) { value -> onEdit { it.copy(values = it.values.copy(initialRangeMeters = value)) } }
     }
@@ -164,7 +164,12 @@ private fun RadarConfiguration(draft: SettingsDraft, enabled: Boolean, onEdit: (
 private fun DisplayUnits(draft: SettingsDraft, enabled: Boolean, onEdit: ((SettingsDraft) -> SettingsDraft) -> Unit) {
     Section("DISPLAY UNITS") {
         SettingChoice("Distance", draft.values.distanceUnit, DistanceUnit.entries, enabled, { it.name }) { value ->
-            onEdit { it.copy(values = it.values.copy(distanceUnit = value)) }
+            onEdit {
+                it.copy(values = it.values.copy(
+                    distanceUnit = value,
+                    initialRangeMeters = RadarRanges.closestMeters(it.values.initialRangeMeters, value)
+                ))
+            }
         }
         SettingChoice("Altitude", draft.values.altitudeUnit, AltitudeUnit.entries, enabled, { it.name }) { value ->
             onEdit { it.copy(values = it.values.copy(altitudeUnit = value)) }
