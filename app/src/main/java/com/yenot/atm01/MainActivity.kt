@@ -127,7 +127,8 @@ open class MainActivity : ComponentActivity() {
                             onSettings = viewModel::openSettings,
                             onDiagnostics = { diagnosticsOpen = true },
                             confirmedEmergencies = confirmedEmergencies,
-                            testData = testData
+                            testData = testData,
+                            motionTime = viewModel.motionTime
                         )
                     }
                 }

@@ -1,6 +1,7 @@
 package com.yenot.atm01
 
 import androidx.lifecycle.viewModelScope
+import com.yenot.atm01.core.domain.control.ControlCommand.DataTagMode
 import com.yenot.atm01.core.domain.control.RadarRanges
 import com.yenot.atm01.core.domain.datasource.AircraftDataSource
 import com.yenot.atm01.core.domain.datasource.AircraftQuery
@@ -11,7 +12,9 @@ import com.yenot.atm01.core.domain.datasource.DataSourceStatus
 import com.yenot.atm01.core.domain.datasource.DataSourceType
 import com.yenot.atm01.core.domain.geo.AzimuthalEquidistantProjection
 import com.yenot.atm01.core.domain.geo.PlanePoint
+import com.yenot.atm01.core.domain.geo.SphericalGeodesy
 import com.yenot.atm01.core.domain.radar.AircraftSymbol
+import com.yenot.atm01.core.domain.radar.RadarVectorMode
 import com.yenot.atm01.core.domain.radar.UUEE_REFERENCE
 import com.yenot.atm01.core.domain.tracking.AircraftTracker
 import com.yenot.atm01.core.domain.tracking.TrackKey
@@ -27,11 +30,14 @@ import com.yenot.atm01.core.model.AircraftPosition
 import com.yenot.atm01.data.settings.DataStoreSettingsRepository
 import com.yenot.atm01.ui.main.MainScreenState
 import com.yenot.atm01.ui.main.MainScreenViewModel
+import com.yenot.atm01.ui.main.RadarUiState
 import com.yenot.atm01.ui.main.SystemUiState
 import java.time.Duration
 import java.time.Instant
 import kotlin.math.ceil
 import kotlin.math.sqrt
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
@@ -47,12 +53,27 @@ class RadarTestActivity : MainActivity() {
         val source = SyntheticRadarSource(scenario)
         val tracker = AircraftTracker(TEST_SOURCE, TrackingPolicy(seconds(10), seconds(20), seconds(40), 1000), source.clock)
         val model = MainScreenViewModel(
-            MainScreenState(system = SystemUiState(sourceName = "TEST DATA")),
+            MainScreenState(
+                radar = RadarUiState(
+                    dataTagMode = DataTagMode.entries.firstOrNull { it.name == intent.getStringExtra("tagMode") }
+                        ?: DataTagMode.BASIC,
+                    vectorMode = RadarVectorMode.entries.firstOrNull { it.name == intent.getStringExtra("vectorMode") }
+                        ?: RadarVectorMode.MINUTE_1
+                ),
+                system = SystemUiState(sourceName = "TEST DATA")
+            ),
             DataStoreSettingsRepository(applicationContext),
-            tracker.snapshots
+            tracker.snapshots,
+            (tracker::motionTime).takeIf { source.moving }
         )
         val query = AircraftQuery(UUEE_REFERENCE.latitudeDegrees, UUEE_REFERENCE.longitudeDegrees, 160_000.0)
-        model.viewModelScope.launch { tracker.collect(source, query) }
+        val ticks = flow {
+            while (source.moving) {
+                delay(250)
+                emit(Unit)
+            }
+        }
+        model.viewModelScope.launch { tracker.collect(source, query, ticks) }
         return model
     }
 }
@@ -66,10 +87,61 @@ internal class SyntheticRadarSource(private val scenario: String) : AircraftData
     override val info = DataSourceInfo(TEST_SOURCE, "TEST DATA", DataSourceType.SIMULATOR, false)
     override val status = MutableStateFlow(DataSourceStatus(TEST_SOURCE))
     private var elapsed = 0L
-    val clock = TrackingClock { TrackingTime(start.plusSeconds(elapsed), seconds(elapsed)) }
+    val moving = scenario == "motion" || scenario.startsWith("motion-")
+    private val anchor = System.nanoTime()
+    val clock = TrackingClock {
+        val duration = if (moving) Duration.ofNanos(System.nanoTime() - anchor) else seconds(elapsed)
+        TrackingTime(start.plus(duration), duration)
+    }
     private val projection = AzimuthalEquidistantProjection(UUEE_REFERENCE)
 
     override fun observeAircraft(query: AircraftQuery) = flow {
+        if (moving) {
+            val count = scenario.removePrefix("motion-").toIntOrNull()
+            var movingRecords = if (count != null) grid(count) else listOf(
+                aircraft(0, AircraftSymbol.AIRPLANE, -0.18, 0.10, 0),
+                aircraft(1, AircraftSymbol.GLIDER, 0.0, 0.08, 0),
+                aircraft(2, AircraftSymbol.HELICOPTER, 0.12, -0.11, 0),
+                aircraft(3, AircraftSymbol.AIRPLANE, 1.58, 0.30, 0),
+                aircraft(4, AircraftSymbol.AIRPLANE, -0.15, -0.09, 0)
+            )
+            val first = clock.now().utc
+            fun flight(index: Int, record: Aircraft): Aircraft = record.copy(
+                position = record.position?.copy(updatedAt = first), receivedAt = first,
+                motion = record.motion.copy(
+                    groundSpeedMetersPerSecond = when {
+                        count != null -> 100.0 + index % 90
+                        index == 1 -> 0.0
+                        index == 2 -> null
+                        else -> 270.0
+                    },
+                    trackDegrees = if (count != null) (index * 47.0) % 360 else if (index == 4) null else 90.0,
+                    headingDegrees = if (count != null) ((index * 47.0) + 35.0) % 360 else 0.0
+                )
+            )
+            movingRecords = movingRecords.mapIndexed(::flight)
+            emit(DataSourceEvent.Snapshot(AircraftSnapshot(TEST_SOURCE, query, movingRecords, first)))
+            val updates = if (count == null) 4 else 12
+            for (step in 1..updates) {
+                delay(4_000)
+                val now = clock.now().utc
+                movingRecords = movingRecords.mapIndexed { index, record ->
+                    val old = checkNotNull(record.position)
+                    val course = record.motion.trackDegrees
+                    val speed = record.motion.groundSpeedMetersPerSecond
+                    val dt = Duration.between(checkNotNull(old.updatedAt), now).toNanos() / 1e9
+                    val point = if (course != null && speed != null && speed > 0) {
+                        SphericalGeodesy.direct(old.coordinates, course, dt * speed).destination
+                    } else old.coordinates
+                    record.copy(position = old.copy(latitude = point.latitudeDegrees, longitude = point.longitudeDegrees,
+                        updatedAt = now), motion = record.motion.copy(
+                            trackDegrees = if (step == 2 && index == 0) 135.0 else course
+                        ), receivedAt = now)
+                }
+                emit(DataSourceEvent.Snapshot(AircraftSnapshot(TEST_SOURCE, query, movingRecords, now)))
+            }
+            awaitCancellation() // Shared tracker ticks continue after observations stop.
+        }
         val records = when (scenario) {
             "states" -> (0..5).map { index ->
                 aircraft(index, AircraftSymbol.AIRPLANE, (index % 3 - 1) * 0.62,

@@ -100,6 +100,9 @@ class AircraftTracker(
         }
     }
 
+    fun motionTime(): TrackingPredictionTime = TrackingPredictionTime(now(), policy.extrapolateFor)
+
+    @Synchronized
     private fun now(): Instant {
         elapsed = maxOf(elapsed, clock.now().elapsed)
         return origin.utc.plus(elapsed.minus(origin.elapsed))

@@ -4,11 +4,7 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -26,10 +22,8 @@ import com.yenot.atm01.core.domain.radar.RadarViewport
 import com.yenot.atm01.core.domain.tracking.AirspaceSnapshot
 import com.yenot.atm01.core.domain.tracking.TrackKey
 import com.yenot.atm01.core.model.Aircraft
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withContext
 import kotlin.math.ceil
 import kotlin.math.hypot
 
@@ -126,32 +120,10 @@ internal fun measureTag(paint: Paint, lines: List<String>, padding: Double): Tag
 }
 
 @Composable
-internal fun rememberAircraftTags(
-    presentation: TagPresentation?,
-    mode: DataTagMode,
-    units: TagUnits,
-    testData: Boolean,
-    sourceId: String?,
-    hasTargets: Boolean
-): PreparedAircraftTags? {
-    val density = LocalDensity.current
-    val style = with(density) {
-        TagStyle(AtmTypography.InstrumentLabel.fontSize.toPx(), 2.dp.toPx().toDouble(),
-            TagLayoutMetrics(11.dp.toPx().toDouble(), AtmDimensions.SpaceXs.toPx().toDouble(),
-                AtmDimensions.SpaceXs.toPx().toDouble()))
-    }
-    var prepared by remember(sourceId, hasTargets, mode == DataTagMode.OFF) { mutableStateOf<PreparedAircraftTags?>(null) }
-    LaunchedEffect(presentation, mode, units, style, testData) {
-        if (mode == DataTagMode.OFF || presentation == null) return@LaunchedEffect
-        val previous = prepared
-        val result = withContext(Dispatchers.Default) {
-            PreparedAircraftTags.prepare(presentation, mode, units, style, previous, testData)
-        }
-        ensureActive()
-        prepared = result
-    }
-    return prepared?.takeIf { mode != DataTagMode.OFF && it.presentation === presentation &&
-        it.mode == mode && it.units == units && it.style == style }
+internal fun aircraftTagStyle(): TagStyle = with(LocalDensity.current) {
+    TagStyle(AtmTypography.InstrumentLabel.fontSize.toPx(), 2.dp.toPx().toDouble(),
+        TagLayoutMetrics(11.dp.toPx().toDouble(), AtmDimensions.SpaceXs.toPx().toDouble(),
+            AtmDimensions.SpaceXs.toPx().toDouble()))
 }
 
 @Composable

@@ -4,6 +4,7 @@ object RadarInputMapper : InputMapper {
     const val ZOOM = "radar.zoom"
     const val RECENTER = "radar.recenter"
     const val DATA_TAGS = "radar.data-tags"
+    const val VECTORS = "radar.vectors"
     const val SURFACE = "radar.surface"
 
     override fun map(event: InputEvent): InputMappingResult {
@@ -14,6 +15,8 @@ object RadarInputMapper : InputMapper {
                 ControlCommand.Radar.Recenter
             event.controlId == DATA_TAGS && (action == InputAction.Tap || action == InputAction.Press) ->
                 ControlCommand.Radar.CycleDataTagMode
+            event.controlId == VECTORS && (action == InputAction.Tap || action == InputAction.Press) ->
+                ControlCommand.Radar.CycleVectorMode
             event.controlId == SURFACE && action is InputAction.MoveRadar -> ControlCommand.Radar.Transform(action.gesture)
             else -> return InputMappingResult.Unmapped
         }

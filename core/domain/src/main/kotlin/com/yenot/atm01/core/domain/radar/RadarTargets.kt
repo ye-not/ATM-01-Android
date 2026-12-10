@@ -7,6 +7,7 @@ import com.yenot.atm01.core.domain.geo.normalizeAzimuth
 import com.yenot.atm01.core.domain.tracking.AirspaceSnapshot
 import com.yenot.atm01.core.domain.tracking.TrackKey
 import com.yenot.atm01.core.domain.tracking.TrackState
+import com.yenot.atm01.core.domain.tracking.TrackingPredictionTime
 import com.yenot.atm01.core.model.GeoPoint
 import kotlin.coroutines.coroutineContext
 import kotlin.math.PI
@@ -36,7 +37,8 @@ data class RadarTargetMark(
     val rotationDegrees: Double?,
     val state: TrackState,
     val confirmedEmergency: Boolean,
-    val key: TrackKey? = null
+    val key: TrackKey? = null,
+    val vectorEnd: ScreenPoint? = null
 )
 
 /** A completed preparation. Its cache is derived solely from the current source snapshot. */
@@ -44,7 +46,8 @@ class PreparedRadarTargets internal constructor(
     private val geometry: RadarGeometry,
     private val sourceId: String?,
     internal val positions: Map<TrackKey, ProjectedTarget>,
-    private val marks: List<RadarTargetMark>
+    private val marks: List<RadarTargetMark>,
+    val motionActive: Boolean
 ) {
     val cachedTargetCount: Int get() = positions.size
 
@@ -60,8 +63,11 @@ class PreparedRadarTargets internal constructor(
 internal data class ProjectedTarget(
     val position: GeoPoint,
     val plane: PlanePoint?,
-    val orientation: ProjectedOrientation? = null
+    val orientation: ProjectedOrientation? = null,
+    val vector: ProjectedVector? = null
 )
+
+internal data class ProjectedVector(val track: Double?, val speed: Double?, val mode: RadarVectorMode, val end: PlanePoint?)
 
 // A non-null entry also remembers attempted directions whose orientation is undefined.
 internal data class ProjectedOrientation(val direction: Double, val bearing: PlaneBearing?)
@@ -74,17 +80,22 @@ internal data class PlaneBearing(val degrees: Double, val separationMeters: Doub
 suspend fun RadarGeometry.prepareTargets(
     airspace: AirspaceSnapshot,
     confirmedEmergencies: Set<TrackKey> = emptySet(),
-    previous: PreparedRadarTargets? = null
+    previous: PreparedRadarTargets? = null,
+    motionTime: TrackingPredictionTime? = null,
+    vectorMode: RadarVectorMode = RadarVectorMode.OFF
 ): PreparedRadarTargets {
     val context = coroutineContext
     val sourceId = airspace.status?.sourceId
     val reusable = previous?.reusablePositions(this, sourceId).orEmpty()
     val positions = HashMap<TrackKey, ProjectedTarget>()
+    var motionActive = false
     val marks = buildList {
         for ((key, target) in airspace.targets) {
             context.ensureActive()
             val observation = target.positionObservation ?: continue
-            val position = observation.position?.coordinates ?: continue
+            val sample = sampleRadarMotion(target, motionTime, geodesy) ?: continue
+            motionActive = motionActive || sample.canAdvance
+            val position = sample.displayed
             val direction = observation.motion.headingDegrees ?: observation.motion.trackDegrees
             val projected = reusable[key]?.takeIf { it.position == position }
                 ?: ProjectedTarget(position, projection.project(position))
@@ -93,7 +104,16 @@ suspend fun RadarGeometry.prepareTargets(
             val orientation = cachedOrientation ?: if (point != null && direction != null) {
                 ProjectedOrientation(direction, planeBearing(position, requireNotNull(projected.plane), direction))
             } else null
-            positions[key] = if (projected.orientation === orientation) projected else projected.copy(orientation = orientation)
+            val vector = if (vectorMode != RadarVectorMode.OFF && target.state == TrackState.CURRENT &&
+                (point != null || projected.vector != null)
+            ) {
+                projected.vector?.takeIf {
+                    it.mode == vectorMode && it.track == sample.trackDegrees && it.speed == sample.groundSpeedMetersPerSecond
+                } ?: if (point != null) ProjectedVector(sample.trackDegrees, sample.groundSpeedMetersPerSecond, vectorMode,
+                    predictRadarVector(sample, vectorMode, geodesy)?.let(projection::project)) else null
+            } else null
+            positions[key] = if (projected.orientation === orientation && projected.vector === vector) projected
+                else projected.copy(orientation = orientation, vector = vector)
             if (point != null) {
                 add(RadarTargetMark(
                     point,
@@ -101,13 +121,14 @@ suspend fun RadarGeometry.prepareTargets(
                     orientation?.bearing?.degreesAt(viewport),
                     target.state,
                     key in confirmedEmergencies,
-                    key
+                    key,
+                    vector?.end?.let(viewport::toScreen)?.let { viewport.clipVectorEnd(point, it) }
                 ))
             }
         }
     }
     context.ensureActive()
-    return PreparedRadarTargets(this, sourceId, positions, marks)
+    return PreparedRadarTargets(this, sourceId, positions, marks, motionActive)
 }
 
 /** Cold projection for callers that do not retain a previous preparation. */

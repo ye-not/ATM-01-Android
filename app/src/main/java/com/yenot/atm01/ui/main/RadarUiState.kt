@@ -3,6 +3,7 @@ package com.yenot.atm01.ui.main
 import com.yenot.atm01.core.domain.control.ControlCommand.DataTagMode
 import com.yenot.atm01.core.domain.control.RadarRanges
 import com.yenot.atm01.core.domain.radar.RadarNavigation
+import com.yenot.atm01.core.domain.radar.RadarVectorMode
 import com.yenot.atm01.core.domain.settings.DistanceUnit
 import com.yenot.atm01.core.domain.tracking.AirspaceSnapshot
 import com.yenot.atm01.core.domain.tracking.TrackKey
@@ -13,7 +14,8 @@ data class RadarUiState(
     val selectedTrackKey: TrackKey? = null,
     val distanceUnit: DistanceUnit = DistanceUnit.NM,
     val navigation: RadarNavigation = RadarNavigation(),
-    val dataTagMode: DataTagMode = DataTagMode.BASIC
+    val dataTagMode: DataTagMode = DataTagMode.BASIC,
+    val vectorMode: RadarVectorMode = RadarVectorMode.MINUTE_1
 ) {
     init {
         require(rangeMeters in RadarRanges.optionsMeters(distanceUnit))

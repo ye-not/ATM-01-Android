@@ -22,6 +22,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -29,6 +32,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalConfiguration
@@ -46,17 +50,22 @@ import com.yenot.atm01.core.designsystem.theme.AtmTypography
 import com.yenot.atm01.core.domain.control.ControlCommand.DataTagMode
 import com.yenot.atm01.core.domain.control.InputAction
 import com.yenot.atm01.core.domain.control.RadarInputMapper
+import com.yenot.atm01.core.domain.radar.RadarVectorMode
 import com.yenot.atm01.core.domain.radar.RadarViewport
 import com.yenot.atm01.core.domain.radar.RadarGeometry
 import com.yenot.atm01.core.domain.radar.PreparedRadarTargets
+import com.yenot.atm01.core.domain.radar.RadarTargetMark
+import androidx.compose.ui.graphics.PathEffect
 import com.yenot.atm01.core.domain.radar.prepareTargets
 import com.yenot.atm01.core.domain.settings.InstrumentSettings
 import com.yenot.atm01.core.domain.tracking.AirspaceSnapshot
 import com.yenot.atm01.core.domain.tracking.TrackKey
+import com.yenot.atm01.core.domain.tracking.TrackingPredictionTime
 import com.yenot.atm01.core.model.GeoPoint
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
@@ -69,7 +78,8 @@ fun RadarDisplay(
     onRadarInput: ((String, InputAction) -> Unit)? = null,
     confirmedEmergencies: Set<TrackKey> = emptySet(),
     testData: Boolean = false,
-    settings: InstrumentSettings = InstrumentSettings()
+    settings: InstrumentSettings = InstrumentSettings(),
+    motionTime: (() -> TrackingPredictionTime)? = null
 ) {
     val locale = LocalConfiguration.current.locales[0]
     val ranges = remember(state.rangeMeters, state.distanceUnit, locale) {
@@ -126,10 +136,16 @@ fun RadarDisplay(
                     enabled = onRadarInput != null,
                     onClick = { onRadarInput?.invoke(RadarInputMapper.DATA_TAGS, InputAction.Tap) }
                 )
+                RadarZoomButton(
+                    symbol = "VEC ${state.vectorMode.label}",
+                    description = "Aircraft vectors: ${state.vectorMode.label}",
+                    enabled = onRadarInput != null,
+                    onClick = { onRadarInput?.invoke(RadarInputMapper.VECTORS, InputAction.Tap) }
+                )
             }
         }
 
-        RadarScope(ranges, state, onRadarInput, confirmedEmergencies, testData, TagUnits(settings), Modifier.weight(1f).fillMaxWidth())
+        RadarScope(ranges, state, onRadarInput, confirmedEmergencies, testData, TagUnits(settings), motionTime, Modifier.weight(1f).fillMaxWidth())
     }
 }
 
@@ -171,7 +187,11 @@ private fun RadarCoordinate(label: String, point: GeoPoint) {
 private class PublishedRadarTargets(
     val geometry: RadarGeometry,
     val airspace: AirspaceSnapshot,
-    val targets: PreparedRadarTargets
+    val targets: PreparedRadarTargets,
+    val presentation: TagPresentation,
+    val tags: PreparedAircraftTags?,
+    val vectorMode: RadarVectorMode,
+    val sequence: Long
 )
 
 @Composable
@@ -182,6 +202,7 @@ private fun RadarScope(
     confirmedEmergencies: Set<TrackKey>,
     testData: Boolean,
     units: TagUnits,
+    motionTime: (() -> TrackingPredictionTime)?,
     modifier: Modifier
 ) {
     var size by remember { mutableStateOf(IntSize.Zero) }
@@ -197,26 +218,48 @@ private fun RadarScope(
     }
     val airspace = state.airspace
     val sourceId = airspace.status?.sourceId
-    var prepared by remember { mutableStateOf<PublishedRadarTargets?>(null) }
-    LaunchedEffect(geometry, airspace, confirmedEmergencies) {
-        val previous = prepared?.targets
-        val next = if (geometry == null || airspace.targets.isEmpty()) null else withContext(Dispatchers.Default) {
-            geometry.prepareTargets(airspace, confirmedEmergencies, previous)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val style = aircraftTagStyle()
+    val tagMode = state.dataTagMode
+    val vectorMode = state.vectorMode
+    var prepared by remember(motionTime, sourceId) { mutableStateOf<PublishedRadarTargets?>(null) }
+    LaunchedEffect(lifecycle, geometry, airspace, motionTime, confirmedEmergencies, tagMode, vectorMode, units, style, testData) {
+        if (geometry == null || airspace.targets.isEmpty()) {
+            prepared = null
+            return@LaunchedEffect
         }
-        ensureActive()
-        prepared = if (next != null && geometry != null) PublishedRadarTargets(geometry, airspace, next) else null
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            var lastSample: TrackingPredictionTime? = null
+            do {
+                val started = System.nanoTime()
+                val previous = prepared
+                val sampled = motionTime?.invoke()
+                if (sampled == null || sampled != lastSample) {
+                    val next = withContext(Dispatchers.Default) {
+                        val targets = geometry.prepareTargets(airspace, confirmedEmergencies, previous?.targets,
+                            sampled, vectorMode)
+                        val view = TagPresentation(targets.marksFor(geometry, sourceId), airspace, geometry.viewport)
+                        val tags = if (tagMode == DataTagMode.OFF) null else
+                            PreparedAircraftTags.prepare(view, tagMode, units, style, previous?.tags, testData)
+                        PublishedRadarTargets(geometry, airspace, targets, view, tags, vectorMode, (previous?.sequence ?: 0L) + 1L)
+                    }
+                    ensureActive()
+                    prepared = next
+                    lastSample = sampled
+                    if (!next.targets.motionActive) break
+                }
+                val processingMillis = (System.nanoTime() - started) / 1_000_000L
+                // Give at least as much time back as the last cycle used, with a 100 ms minimum period.
+                delay(maxOf(100L - processingMillis, processingMillis))
+            } while (true)
+        }
     }
     val viewport = geometry?.viewport
-    val hasTargets = airspace.targets.isNotEmpty()
-    val presentation = remember(prepared, geometry, sourceId, hasTargets) {
-        prepared?.takeIf {
-            hasTargets && it.geometry === geometry && it.airspace.status?.sourceId == sourceId
-        }?.let {
-            TagPresentation(it.targets.marksFor(geometry, sourceId), it.airspace, it.geometry.viewport)
-        }
-    }
-    val marks = presentation?.marks.orEmpty()
-    val tags = rememberAircraftTags(presentation, state.dataTagMode, units, testData, sourceId, hasTargets)
+    val published = prepared?.takeIf { airspace.targets.isNotEmpty() && it.geometry === geometry &&
+        it.airspace.status?.sourceId == sourceId }
+    val marks = published?.presentation?.marks.orEmpty()
+    val tags = published?.tags?.takeIf { it.mode == tagMode && it.units == units && it.style == style }
+    val vectorsVisible = published?.vectorMode == vectorMode && vectorMode != RadarVectorMode.OFF
     Box(modifier.clipToBounds().onSizeChanged { size = it }.testTag("radarViewport").then(gestures),
         contentAlignment = Alignment.Center) {
         if (viewport != null) {
@@ -231,6 +274,9 @@ private fun RadarScope(
                 val ring = radius * (index + 1) / RING_COUNT
                 RadarLabel(range, ring * 0.8660254, -ring * 0.5)
             }
+            if (vectorsVisible && marks.any { it.vectorEnd != null }) {
+                RadarVectors(marks, Modifier.matchParentSize().testTag("aircraftVectors"))
+            }
             if (marks.isNotEmpty()) AircraftSymbols(marks, Modifier.matchParentSize().testTag("aircraftSymbols"))
             if (tags != null && tags.placements.isNotEmpty()) AircraftTags(tags, Modifier.matchParentSize())
         }
@@ -243,11 +289,25 @@ private fun RadarScope(
                         val basic = (tags?.placements?.size ?: 0) - full
                         val ready = tags != null || state.dataTagMode == DataTagMode.OFF || marks.isEmpty()
                         contentDescription = "Tags: $full full, $basic basic, ${marks.size - full - basic} hidden" +
-                            if (ready) " · READY" else " · PREPARING"
+                            (if (ready) " · READY" else " · PREPARING") +
+                            " · Vectors: ${if (vectorsVisible) marks.count { it.vectorEnd != null } else 0}" +
+                            " · Sample: ${published?.sequence ?: 0}"
                     },
                 color = AtmColors.Caution,
                 style = AtmTypography.InstrumentLabel
             )
+        }
+    }
+}
+
+@Composable
+private fun RadarVectors(marks: List<RadarTargetMark>, modifier: Modifier) {
+    Canvas(modifier) {
+        val dash = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 3.dp.toPx()))
+        for (mark in marks) {
+            val end = mark.vectorEnd ?: continue
+            drawLine(symbolInk(mark).color, Offset(mark.point.xPixels.toFloat(), mark.point.yPixels.toFloat()),
+                Offset(end.xPixels.toFloat(), end.yPixels.toFloat()), AtmDimensions.BorderWidth.toPx(), pathEffect = dash)
         }
     }
 }

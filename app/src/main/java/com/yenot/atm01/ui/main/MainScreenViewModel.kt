@@ -1,5 +1,7 @@
 package com.yenot.atm01.ui.main
 
+import com.yenot.atm01.core.domain.radar.RadarVectorMode
+import com.yenot.atm01.core.domain.tracking.TrackingPredictionTime
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.yenot.atm01.core.domain.control.CommandDispatcher
@@ -28,7 +30,8 @@ import kotlinx.coroutines.sync.withLock
 class MainScreenViewModel internal constructor(
     initialState: MainScreenState,
     private val settingsRepository: SettingsRepository? = null,
-    airspace: StateFlow<AirspaceSnapshot>? = null
+    airspace: StateFlow<AirspaceSnapshot>? = null,
+    val motionTime: (() -> TrackingPredictionTime)? = null
 ) : ViewModel() {
 
     constructor() : this(MainScreenState())
@@ -170,6 +173,11 @@ class MainScreenViewModel internal constructor(
                 ControlCommand.Radar.CycleDataTagMode -> {
                     val modes = ControlCommand.DataTagMode.entries
                     radar.copy(dataTagMode = modes[(radar.dataTagMode.ordinal + 1) % modes.size])
+                }
+
+                ControlCommand.Radar.CycleVectorMode -> {
+                    val modes = RadarVectorMode.entries
+                    radar.copy(vectorMode = modes[(radar.vectorMode.ordinal + 1) % modes.size])
                 }
 
                 ControlCommand.Radar.Recenter -> radar.copy(navigation = radar.navigation.copy(center = radar.navigation.reference))

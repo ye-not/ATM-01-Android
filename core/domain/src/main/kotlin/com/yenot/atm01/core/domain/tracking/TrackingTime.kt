@@ -7,11 +7,13 @@ data class TrackingPolicy(
     val freshFor: Duration,
     val lostAfter: Duration,
     val retainFor: Duration,
-    val maxTargets: Int
+    val maxTargets: Int,
+    val extrapolateFor: Duration = freshFor
 ) {
     init {
         require(freshFor > Duration.ZERO && lostAfter > freshFor && retainFor > lostAfter)
         require(maxTargets > 0)
+        require(extrapolateFor >= Duration.ZERO && extrapolateFor <= freshFor)
     }
 }
 
@@ -27,4 +29,10 @@ fun interface TrackingClock {
             return TrackingClock { TrackingTime(Instant.now(), Duration.ofNanos(System.nanoTime() - origin)) }
         }
     }
+}
+
+
+/** Source-clock sample shared with presentation and its configured extrapolation cap. */
+data class TrackingPredictionTime(val now: Instant, val horizon: Duration) {
+    init { require(horizon >= Duration.ZERO) }
 }
