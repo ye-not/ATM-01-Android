@@ -7,12 +7,20 @@ import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.preferencesOf
 import androidx.lifecycle.viewModelScope
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.yenot.atm01.core.domain.control.CommandRequest
+import com.yenot.atm01.core.domain.control.CommandResult
+import com.yenot.atm01.core.domain.control.ControlCommand
+import com.yenot.atm01.core.domain.control.InputOrigin
+import com.yenot.atm01.core.domain.control.METERS_PER_NAUTICAL_MILE
 import com.yenot.atm01.core.domain.settings.InstrumentSettings
 import com.yenot.atm01.data.settings.DataStoreSettingsRepository
 import com.yenot.atm01.ui.main.MainScreenState
 import com.yenot.atm01.ui.main.MainScreenViewModel
+import com.yenot.atm01.ui.main.RadarUiState
 import java.io.IOException
+import java.time.Instant
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
@@ -46,14 +54,16 @@ class SettingsReadRecoveryTest {
                     reads.fail(IOException("Read temporarily unavailable"))
                     assertEquals(delay, reads.retryDelays.receive())
                     assertEquals(InstrumentSettings(), model.settings.first { it != null })
+                    assertRadarRange(40, model)
                     assertTrue(reads.attempts.tryReceive().isFailure)
                     reads.allowRetry()
                     reads.attempts.receive()
                 }
 
-                val restored = InstrumentSettings(initialRangeMeters = 37_040.0, keepScreenOn = false)
+                val restored = InstrumentSettings(initialRangeMeters = 80 * METERS_PER_NAUTICAL_MILE, keepScreenOn = false)
                 reads.publish(restored)
                 assertEquals(restored, model.settings.first { it == restored })
+                assertRadarRange(80, model)
                 val changed = restored.copy(keepScreenOn = true)
                 reads.publish(changed)
                 assertEquals(changed, model.settings.first { it == changed })
@@ -61,6 +71,120 @@ class SettingsReadRecoveryTest {
                 model.viewModelScope.cancel()
             }
         }
+    }
+
+    @Test
+    fun usesConfirmedStartupRangeOnlyOnceEvenAfterLaterReadFailure() = withModel { reads, model ->
+        val saved = settingsAt(80)
+        reads.publish(saved)
+        model.settings.first { it == saved }
+        assertRadarRange(80, model)
+
+        assertEquals(CommandResult.Executed, model.dispatch(zoom(1, InputOrigin.TOUCHSCREEN)))
+        assertRadarRange(40, model)
+        reads.fail(IOException("Later read failed"))
+        reads.retryDelays.receive()
+        model.settingsAvailable.first { !it }
+        assertRadarRange(40, model)
+        reads.allowRetry()
+        reads.attempts.receive()
+
+        val updated = settingsAt(160)
+        reads.publish(updated)
+        model.settings.first { it == updated }
+        assertRadarRange(40, model)
+    }
+
+    @Test
+    fun effectiveZoomFromAnyOriginSurvivesFirstConfirmedRead() = runBlocking {
+        for (origin in InputOrigin.entries) {
+            runWithModel { reads, model ->
+                reads.failFirstRead(model)
+                assertRadarRange(40, model)
+                assertEquals(CommandResult.Executed, model.dispatch(zoom(1, origin)))
+
+                val saved = settingsAt(80)
+                reads.publish(saved)
+                model.settings.first { it == saved }
+                assertRadarRange(20, model)
+            }
+        }
+    }
+
+    @Test
+    fun rejectedCommandAndZoomAtLimitDoNotPreventStartupRange() =
+        withModel(MainScreenState(radar = RadarUiState(rangeMeters = 5 * METERS_PER_NAUTICAL_MILE))) { reads, model ->
+            reads.failFirstRead(model)
+            val unknownAircraft = request(ControlCommand.Radar.SelectAircraft("unknown"), InputOrigin.TOUCHSCREEN)
+            assertTrue(model.dispatch(unknownAircraft) is CommandResult.Rejected)
+            assertEquals(CommandResult.Executed, model.dispatch(zoom(1, InputOrigin.HARDWARE)))
+            assertRadarRange(5, model)
+
+            val saved = settingsAt(80)
+            reads.publish(saved)
+            model.settings.first { it == saved }
+            assertRadarRange(80, model)
+        }
+
+    @Test
+    fun concurrentStartupReadAndZoomAreEquivalentToOneOfTheTwoSerialOrders() = runBlocking {
+        repeat(12) {
+            runWithModel { reads, model ->
+                reads.failFirstRead(model)
+                val saved = settingsAt(80)
+                val start = CompletableDeferred<Unit>()
+                val read = async(Dispatchers.Default) { start.await(); reads.publish(saved) }
+                val zoom = async(Dispatchers.Default) {
+                    start.await()
+                    model.dispatch(zoom(1, InputOrigin.HARDWARE))
+                }
+                start.complete(Unit)
+                read.await()
+                assertEquals(CommandResult.Executed, zoom.await())
+                model.settings.first { it == saved }
+                val finalRange = model.state.value.radar.rangeMeters
+                assertTrue("Unexpected range: $finalRange", finalRange == meters(20) || finalRange == meters(40))
+            }
+        }
+    }
+
+    private fun withModel(
+        initial: MainScreenState = MainScreenState(),
+        test: suspend (ControlledReads, MainScreenViewModel) -> Unit
+    ) = runBlocking { runWithModel(initial, test) }
+
+    private suspend fun runWithModel(
+        initial: MainScreenState = MainScreenState(),
+        test: suspend (ControlledReads, MainScreenViewModel) -> Unit
+    ) = withTimeout(5_000) {
+        val reads = ControlledReads()
+        val model = withContext(Dispatchers.Main.immediate) { MainScreenViewModel(initial, reads.repository) }
+        try {
+            reads.attempts.receive()
+            test(reads, model)
+        } finally {
+            model.viewModelScope.cancel()
+        }
+    }
+
+    private suspend fun ControlledReads.failFirstRead(model: MainScreenViewModel) {
+        fail(IOException("First read failed"))
+        retryDelays.receive()
+        assertEquals(InstrumentSettings(), model.settings.first { it != null })
+        allowRetry()
+        attempts.receive()
+    }
+
+    private fun request(command: ControlCommand, origin: InputOrigin) = CommandRequest(command, origin, Instant.EPOCH)
+
+    private fun zoom(steps: Int, origin: InputOrigin) = request(ControlCommand.Radar.ChangeZoom(steps), origin)
+
+    private fun meters(nm: Int) = nm * METERS_PER_NAUTICAL_MILE
+
+    private fun settingsAt(nm: Int) = InstrumentSettings(initialRangeMeters = meters(nm))
+
+    private fun assertRadarRange(nm: Int, model: MainScreenViewModel) {
+        assertEquals(meters(nm), model.state.value.radar.rangeMeters, 0.0)
     }
 
     @Test

@@ -19,6 +19,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class MainScreenViewModel internal constructor(
     initialState: MainScreenState,
@@ -41,6 +43,9 @@ class MainScreenViewModel internal constructor(
     internal val editor = mutableEditor.asStateFlow()
 
     private val dispatcher: CommandDispatcher = DefaultCommandDispatcher(listOf(RadarCommandHandler()))
+    private val radarStateMutex = Mutex()
+    private var startupRangeResolved = false
+    private var zoomChangedBeforeStartupRange = false
 
     init {
         require(initialState.radar.rangeMeters in RadarRanges)
@@ -48,10 +53,7 @@ class MainScreenViewModel internal constructor(
             viewModelScope.launch {
                 settingsRepository.snapshots.collect { snapshot ->
                     val saved = snapshot.settings
-                    if (mutableSettings.value == null) {
-                        val current = mutableState.value
-                        mutableState.value = current.copy(radar = current.radar.copy(rangeMeters = saved.initialRangeMeters))
-                    }
+                    if (snapshot.available) resolveStartupRange(saved.initialRangeMeters)
                     mutableSettings.value = saved
                     mutableSettingsAvailable.value = snapshot.available
                     mutableSettingsHealth.value = mutableSettingsHealth.value.afterRead(snapshot.available)
@@ -65,6 +67,15 @@ class MainScreenViewModel internal constructor(
     }
 
     suspend fun dispatch(request: CommandRequest): CommandResult = dispatcher.dispatch(request)
+
+    private suspend fun resolveStartupRange(rangeMeters: Double) = radarStateMutex.withLock {
+        if (startupRangeResolved) return@withLock
+        startupRangeResolved = true
+        if (!zoomChangedBeforeStartupRange) {
+            val current = mutableState.value
+            mutableState.value = current.copy(radar = current.radar.copy(rangeMeters = rangeMeters))
+        }
+    }
 
     internal fun openSettings() {
         if (settingsRepository == null || mutableEditor.value != null) return
@@ -111,27 +122,31 @@ class MainScreenViewModel internal constructor(
 
         override fun supports(command: ControlCommand): Boolean = command is ControlCommand.Radar
 
-        override suspend fun execute(request: CommandRequest): CommandResult {
+        override suspend fun execute(request: CommandRequest): CommandResult = radarStateMutex.withLock {
             val current = mutableState.value
             val radar = current.radar
             val updatedRadar = when (val command = request.command) {
                 is ControlCommand.Radar.ChangeZoom -> {
-                    radar.copy(rangeMeters = RadarRanges.change(radar.rangeMeters, command.steps))
+                    val range = RadarRanges.change(radar.rangeMeters, command.steps)
+                    if (!startupRangeResolved && range != radar.rangeMeters) {
+                        zoomChangedBeforeStartupRange = true
+                    }
+                    radar.copy(rangeMeters = range)
                 }
 
                 is ControlCommand.Radar.SelectAircraft -> {
                     if (radar.aircraft.none { it.identity.id == command.aircraftId }) {
-                        return CommandResult.Rejected("Aircraft is not in the current radar state")
+                        return@withLock CommandResult.Rejected("Aircraft is not in the current radar state")
                     }
                     radar.copy(selectedAircraftId = command.aircraftId)
                 }
 
                 ControlCommand.Radar.ClearSelection -> radar.copy(selectedAircraftId = null)
-                else -> return CommandResult.Unsupported
+                else -> return@withLock CommandResult.Unsupported
             }
 
             mutableState.value = current.copy(radar = updatedRadar)
-            return CommandResult.Executed
+            CommandResult.Executed
         }
     }
 }
