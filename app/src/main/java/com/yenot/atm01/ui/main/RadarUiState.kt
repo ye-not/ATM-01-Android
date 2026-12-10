@@ -1,5 +1,6 @@
 package com.yenot.atm01.ui.main
 
+import com.yenot.atm01.core.domain.control.ControlCommand.DataTagMode
 import com.yenot.atm01.core.domain.control.RadarRanges
 import com.yenot.atm01.core.domain.radar.RadarNavigation
 import com.yenot.atm01.core.domain.settings.DistanceUnit
@@ -11,7 +12,8 @@ data class RadarUiState(
     val airspace: AirspaceSnapshot = AirspaceSnapshot.NO_SOURCE,
     val selectedTrackKey: TrackKey? = null,
     val distanceUnit: DistanceUnit = DistanceUnit.NM,
-    val navigation: RadarNavigation = RadarNavigation()
+    val navigation: RadarNavigation = RadarNavigation(),
+    val dataTagMode: DataTagMode = DataTagMode.BASIC
 ) {
     init {
         require(rangeMeters in RadarRanges.optionsMeters(distanceUnit))

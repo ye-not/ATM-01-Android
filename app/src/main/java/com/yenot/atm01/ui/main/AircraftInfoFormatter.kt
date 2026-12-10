@@ -61,21 +61,16 @@ internal fun formatAircraftInfo(
         aircraftType = displayText(aircraft?.identity?.aircraftType),
         icao24 = displayText(aircraft?.identity?.icao24?.uppercase(Locale.ROOT)),
         barometricAltitude = number.withUnit(
-            position?.barometricAltitudeMeters?.let { if (settings.altitudeUnit == AltitudeUnit.FT) it / METERS_PER_FOOT else it },
+            position?.barometricAltitudeMeters?.let { altitudeValue(it, settings.altitudeUnit) },
             settings.altitudeUnit.name
         ),
         groundSpeed = number.withUnit(
-            motion?.groundSpeedMetersPerSecond?.let {
-                if (settings.speedUnit == SpeedUnit.KT) it * (SECONDS_PER_HOUR / METERS_PER_NAUTICAL_MILE)
-                else it * (SECONDS_PER_HOUR / 1_000.0)
-            },
+            motion?.groundSpeedMetersPerSecond?.let { speedValue(it, settings.speedUnit) },
             settings.speedUnit.name
         ),
         track = motion?.trackDegrees?.let { "${number.format(it.roundToInt() % 360)}°" } ?: UNKNOWN,
         verticalSpeed = verticalNumber.withUnit(
-            motion?.verticalRateMetersPerSecond?.let {
-                if (settings.verticalSpeedUnit == VerticalSpeedUnit.FPM) it * (SECONDS_PER_MINUTE / METERS_PER_FOOT) else it
-            },
+            motion?.verticalRateMetersPerSecond?.let { verticalSpeedValue(it, settings.verticalSpeedUnit) },
             settings.verticalSpeedUnit.name
         ),
         squawk = displayText(aircraft?.squawk),
@@ -95,3 +90,13 @@ private fun NumberFormat.withUnit(value: Double?, unit: String): String {
 
 private fun displayText(value: String?): String =
     value?.trim()?.takeIf { it.isNotEmpty() } ?: UNKNOWN
+
+
+internal fun altitudeValue(meters: Double, unit: AltitudeUnit): Double =
+    if (unit == AltitudeUnit.FT) meters / METERS_PER_FOOT else meters
+
+internal fun speedValue(metersPerSecond: Double, unit: SpeedUnit): Double =
+    metersPerSecond * (SECONDS_PER_HOUR / if (unit == SpeedUnit.KT) METERS_PER_NAUTICAL_MILE else 1_000.0)
+
+internal fun verticalSpeedValue(metersPerSecond: Double, unit: VerticalSpeedUnit): Double =
+    if (unit == VerticalSpeedUnit.FPM) metersPerSecond * (SECONDS_PER_MINUTE / METERS_PER_FOOT) else metersPerSecond

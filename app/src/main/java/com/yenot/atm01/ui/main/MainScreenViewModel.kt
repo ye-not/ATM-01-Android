@@ -167,6 +167,11 @@ class MainScreenViewModel internal constructor(
                     radar.copy(rangeMeters = range, navigation = navigation)
                 }
 
+                ControlCommand.Radar.CycleDataTagMode -> {
+                    val modes = ControlCommand.DataTagMode.entries
+                    radar.copy(dataTagMode = modes[(radar.dataTagMode.ordinal + 1) % modes.size])
+                }
+
                 ControlCommand.Radar.Recenter -> radar.copy(navigation = radar.navigation.copy(center = radar.navigation.reference))
 
                 is ControlCommand.Radar.SelectAircraft -> {

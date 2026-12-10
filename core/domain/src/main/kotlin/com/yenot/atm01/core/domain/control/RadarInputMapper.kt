@@ -3,6 +3,7 @@ package com.yenot.atm01.core.domain.control
 object RadarInputMapper : InputMapper {
     const val ZOOM = "radar.zoom"
     const val RECENTER = "radar.recenter"
+    const val DATA_TAGS = "radar.data-tags"
     const val SURFACE = "radar.surface"
 
     override fun map(event: InputEvent): InputMappingResult {
@@ -11,6 +12,8 @@ object RadarInputMapper : InputMapper {
             event.controlId == ZOOM && action is InputAction.Rotate -> ControlCommand.Radar.ChangeZoom(action.steps)
             event.controlId == RECENTER && (action == InputAction.Tap || action == InputAction.Press) ->
                 ControlCommand.Radar.Recenter
+            event.controlId == DATA_TAGS && (action == InputAction.Tap || action == InputAction.Press) ->
+                ControlCommand.Radar.CycleDataTagMode
             event.controlId == SURFACE && action is InputAction.MoveRadar -> ControlCommand.Radar.Transform(action.gesture)
             else -> return InputMappingResult.Unmapped
         }

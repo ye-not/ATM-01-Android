@@ -35,7 +35,8 @@ data class RadarTargetMark(
     val symbol: AircraftSymbol,
     val rotationDegrees: Double?,
     val state: TrackState,
-    val confirmedEmergency: Boolean
+    val confirmedEmergency: Boolean,
+    val key: TrackKey? = null
 )
 
 /** A completed preparation. Its cache is derived solely from the current source snapshot. */
@@ -99,7 +100,8 @@ suspend fun RadarGeometry.prepareTargets(
                     AircraftSymbol.fromCategory(target.latestObservation.identity.category),
                     orientation?.bearing?.degreesAt(viewport),
                     target.state,
-                    key in confirmedEmergencies
+                    key in confirmedEmergencies,
+                    key
                 ))
             }
         }

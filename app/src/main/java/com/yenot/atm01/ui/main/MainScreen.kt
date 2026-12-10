@@ -85,7 +85,7 @@ private fun RadarAndAircraftPanel(
     val trackedCount = state.radar.airspace.trackedCount
     if (isLandscape) {
         Row(modifier) {
-            RadarDisplay(state.radar, Modifier.weight(0.7f).fillMaxHeight(), onRadarInput, confirmedEmergencies, testData)
+            RadarDisplay(state.radar, Modifier.weight(0.7f).fillMaxHeight(), onRadarInput, confirmedEmergencies, testData, settings)
             AircraftInfoPanel(
                 trackedCount,
                 state.radar.selectedAircraft,
@@ -99,7 +99,7 @@ private fun RadarAndAircraftPanel(
         }
     } else {
         Column(modifier) {
-            RadarDisplay(state.radar, Modifier.weight(1f).fillMaxWidth(), onRadarInput, confirmedEmergencies, testData)
+            RadarDisplay(state.radar, Modifier.weight(1f).fillMaxWidth(), onRadarInput, confirmedEmergencies, testData, settings)
             AircraftInfoPanel(
                 trackedCount,
                 state.radar.selectedAircraft,

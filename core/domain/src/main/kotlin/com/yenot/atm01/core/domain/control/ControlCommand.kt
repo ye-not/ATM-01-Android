@@ -4,6 +4,8 @@ import com.yenot.atm01.core.domain.radar.RadarGesture
 
 sealed interface ControlCommand {
 
+    enum class DataTagMode { OFF, BASIC, FULL }
+
     sealed interface Radar : ControlCommand {
 
         data class ChangeZoom(
@@ -15,6 +17,8 @@ sealed interface ControlCommand {
         }
 
         data object Recenter : Radar
+
+        data object CycleDataTagMode : Radar
 
         data class Transform(val gesture: RadarGesture) : Radar
 

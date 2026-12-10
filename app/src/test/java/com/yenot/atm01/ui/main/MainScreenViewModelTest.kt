@@ -163,6 +163,17 @@ class MainScreenViewModelTest {
         assertEquals(37_040.0, model.state.value.radar.rangeMeters, 0.0)
     }
 
+    @Test
+    fun tagModeCommandCyclesWithoutChangingTheNavigationOrAirspace() = runBlocking {
+        val model = modelWithAircraft()
+        val before = model.state.value.radar
+        assertEquals(ControlCommand.DataTagMode.BASIC, before.dataTagMode)
+        for (next in listOf(ControlCommand.DataTagMode.FULL, ControlCommand.DataTagMode.OFF, ControlCommand.DataTagMode.BASIC)) {
+            assertEquals(CommandResult.Executed, model.dispatch(request(ControlCommand.Radar.CycleDataTagMode, InputOrigin.HARDWARE)))
+            assertEquals(before.copy(dataTagMode = next), model.state.value.radar)
+        }
+    }
+
     private val aircraft = Aircraft(
         identity = AircraftIdentity(id = "test-aircraft"),
         sourceId = "test",

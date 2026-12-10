@@ -1,0 +1,117 @@
+package com.yenot.atm01.ui.main
+
+import com.yenot.atm01.core.domain.control.ControlCommand.DataTagMode
+import com.yenot.atm01.core.domain.radar.AircraftSymbol
+import com.yenot.atm01.core.domain.radar.RadarTargetMark
+import com.yenot.atm01.core.domain.radar.ScreenPoint
+import com.yenot.atm01.core.domain.settings.AltitudeUnit
+import com.yenot.atm01.core.domain.settings.SpeedUnit
+import com.yenot.atm01.core.domain.settings.VerticalSpeedUnit
+import com.yenot.atm01.core.domain.tracking.TrackKey
+import com.yenot.atm01.core.domain.tracking.TrackKeyKind
+import com.yenot.atm01.core.domain.tracking.TrackState
+import com.yenot.atm01.core.model.Aircraft
+import com.yenot.atm01.core.model.AircraftFlight
+import com.yenot.atm01.core.model.AircraftIdentity
+import com.yenot.atm01.core.model.AircraftMotion
+import com.yenot.atm01.core.model.AircraftPosition
+import java.time.Instant
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Test
+
+class AircraftTagsTest {
+    private val aviation = TagUnits(AltitudeUnit.FT, SpeedUnit.KT, VerticalSpeedUnit.FPM)
+    private val metric = TagUnits(AltitudeUnit.M, SpeedUnit.KMH, VerticalSpeedUnit.MPS)
+    private val aircraft = Aircraft(AircraftIdentity("x", "abcdef", "N01"),
+        AircraftPosition(0.0, 0.0, 304.8, 400.0), AircraftMotion(100.0, verticalRateMetersPerSecond = 2.0),
+        AircraftFlight(" ATM01 "), sourceId = "test", receivedAt = Instant.EPOCH)
+    private val metrics = TagLayoutMetrics(10.0, 4.0, 4.0)
+
+    @Test
+    fun formatsObservationAndDistinguishesTheAltitudeSource() {
+        assertEquals(listOf("ATM01", "BARO 1000 FT"), formatTag(aircraft, aviation, false))
+        assertEquals(listOf("ATM01", "BARO 1000 FT", "GS 194 KT", "VS ↑ 394 FPM"),
+            formatTag(aircraft, aviation, true))
+        val descending = aircraft.copy(position = AircraftPosition(0.0, 0.0, geometricAltitudeMeters = -10.0),
+            motion = AircraftMotion(100.0, verticalRateMetersPerSecond = -2.0))
+        assertEquals(listOf("ATM01", "GEO -10 M", "GS 360 KM/H", "VS ↓ -2 M/S"), formatTag(descending, metric, true))
+        val zero = aircraft.copy(position = AircraftPosition(0.0, 0.0, 0.0), motion = AircraftMotion(0.0,
+            verticalRateMetersPerSecond = 0.0))
+        assertEquals(listOf("ATM01", "BARO 0 M", "GS 0 KM/H", "VS 0 M/S"), formatTag(zero, metric, true))
+    }
+
+    @Test
+    fun identifiesFallbacksAndKeepsMissingValuesUnknown() {
+        val missing = aircraft.copy(flight = AircraftFlight(" "), position = null, motion = AircraftMotion())
+        assertEquals(listOf("REG N01", "ALT ---", "GS ---", "VS ---"), formatTag(missing, metric, true))
+        assertEquals("ICAO ABCDEF", formatTag(missing.copy(identity = AircraftIdentity("x", "abcdef")), metric, false).first())
+        assertEquals("---", formatTag(missing.copy(identity = AircraftIdentity("x")), metric, false).first())
+    }
+
+    @Test
+    fun fitsTargetsAtEveryBorderAndTriesFullBeforeBasic() = runBlocking {
+        val edges = listOf(0.0 to 70.0, 210.0 to 70.0, 100.0 to 0.0, 100.0 to 140.0)
+        for ((x, y) in edges) {
+            val result = layout(listOf(input("a", x, y)), DataTagMode.FULL)
+            val label = result.single()
+            assertTrue(label.full)
+            assertTrue(label.left >= 0 && label.top >= 0)
+            assertTrue(label.left + label.text.width <= 210 && label.top + label.text.height <= 140)
+        }
+        val single = input("a", 105.0, 70.0)
+        val downgrade = layout(listOf(single.copy(full = single.full!!.copy(width = 300.0))), DataTagMode.FULL)
+        assertFalse(downgrade.single().full)
+        val hidden = layout(listOf(single.copy(basic = single.basic.copy(width = 300.0))), DataTagMode.BASIC)
+        assertTrue(hidden.isEmpty())
+        assertEquals(ScreenPoint(105.0, 70.0), single.mark.point)
+        assertTrue(layout(listOf(single), DataTagMode.OFF).isEmpty())
+    }
+
+    @Test
+    fun ordersPriorityResolvesConflictsAndKeepsAdmissibleSlots() = runBlocking {
+        val lost = input("lost", 91.0, 65.0, state = TrackState.LOST)
+        val current = input("current", 96.0, 65.0)
+        val emergency = input("emergency", 100.0, 65.0, emergency = true)
+        val inputs = listOf(lost, current, emergency)
+        val first = layout(inputs, DataTagMode.BASIC)
+        assertEquals(emergency.key, first.first().input.key)
+        assertEquals(first, layout(inputs.reversed(), DataTagMode.BASIC))
+        val chosen = placeAircraftTags(inputs, 210.0, 140.0, metrics, DataTagMode.BASIC, priorityKey = lost.key)
+        assertEquals(lost.key, chosen.first().input.key)
+        assertTrue(chosen.first().full)
+        for (a in first) for (b in first.filterNot { it === a }) {
+            assertTrue(a.left + a.text.width <= b.left || b.left + b.text.width <= a.left ||
+                a.top + a.text.height <= b.top || b.top + b.text.height <= a.top)
+        }
+        val slots = first.associate { it.input.key to it.slot }
+        val moved = emergency.copy(mark = emergency.mark.copy(point = ScreenPoint(101.0, 66.0)))
+        val second = layout(listOf(moved), DataTagMode.BASIC, slots)
+        assertEquals(emergency.key, second.single().input.key)
+        assertEquals(slots.getValue(emergency.key), second.single().slot)
+    }
+
+    @Test
+    fun cancellationDoesNotPublishAPlacement() = runBlocking {
+        var published: List<TagPlacement>? = null
+        val job = launch(start = CoroutineStart.UNDISPATCHED) {
+            coroutineContext.cancel()
+            published = layout(listOf(input("a", 100.0, 70.0)), DataTagMode.FULL)
+        }
+        job.join()
+        assertNull(published)
+    }
+
+    private suspend fun layout(inputs: List<TagInput>, mode: DataTagMode, previous: Map<TrackKey, Int> = emptyMap()) =
+        placeAircraftTags(inputs, 210.0, 140.0, metrics, mode, previous)
+
+    private fun input(id: String, x: Double, y: Double, emergency: Boolean = false,
+        state: TrackState = TrackState.CURRENT): TagInput {
+        val key = TrackKey("test", TrackKeyKind.SOURCE_LOCAL, id)
+        return TagInput(key, RadarTargetMark(ScreenPoint(x, y), AircraftSymbol.AIRPLANE, 0.0, state, emergency, key),
+            TagText(listOf(id), 40.0, 18.0), TagText(listOf(id), 55.0, 34.0))
+    }
+}
