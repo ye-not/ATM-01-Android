@@ -10,6 +10,7 @@ import net.sf.geographiclib.Pair
 /** Mean Earth sphere used by Radar Core. */
 object SphericalGeodesy : Geodesy {
     private const val RADIUS_METERS = 6_371_008.8
+    internal const val ANTIPODAL_DISTANCE_METERS = PI * RADIUS_METERS
     private val sphere = Geodesic(RADIUS_METERS, 0.0)
 
     override fun direct(start: GeoPoint, azimuthDegrees: Double, distanceMeters: Double): DirectGeodesic {
@@ -39,7 +40,7 @@ object SphericalGeodesy : Geodesy {
         if (start.latitudeDegrees == -end.latitudeDegrees &&
             (start.isPole || exactDifference && abs(longitudeDifference.first) == 180.0)
         ) {
-            return InverseGeodesic(PI * RADIUS_METERS, null, null)
+            return InverseGeodesic(ANTIPODAL_DISTANCE_METERS, null, null)
         }
 
         val result = sphere.Inverse(start.latitudeDegrees, start.longitudeDegrees, end.latitudeDegrees, end.longitudeDegrees)
