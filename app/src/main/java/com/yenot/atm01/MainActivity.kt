@@ -11,6 +11,7 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material3.Scaffold
@@ -33,6 +34,7 @@ import com.yenot.atm01.data.settings.DataStoreSettingsRepository
 import com.yenot.atm01.ui.main.MainScreenState
 import com.yenot.atm01.ui.main.MainScreen
 import com.yenot.atm01.ui.main.MainScreenViewModel
+import com.yenot.atm01.ui.settings.SettingsScreen
 import java.time.Instant
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
@@ -63,6 +65,8 @@ class MainActivity : ComponentActivity() {
             AtmTheme {
                 val state by viewModel.state.collectAsStateWithLifecycle()
                 val settings = viewModel.settings.collectAsStateWithLifecycle().value
+                val editor by viewModel.editor.collectAsStateWithLifecycle()
+                val settingsAvailable by viewModel.settingsAvailable.collectAsStateWithLifecycle()
                 Scaffold(
                     modifier = Modifier.fillMaxSize(),
                     contentWindowInsets = if (settings?.immersiveMode == false) {
@@ -71,14 +75,21 @@ class MainActivity : ComponentActivity() {
                         WindowInsets.displayCutout
                     }
                 ) { innerPadding ->
-                    if (settings != null) {
+                    val contentModifier = Modifier.fillMaxSize().padding(innerPadding).consumeWindowInsets(innerPadding)
+                    val openEditor = editor
+                    if (openEditor != null) {
+                        SettingsScreen(
+                            openEditor, settingsAvailable, viewModel::editSettings,
+                            viewModel::applySettings, viewModel::closeSettings, contentModifier
+                        )
+                    } else if (settings != null) {
                         MainScreen(
                             state = state,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(innerPadding),
+                            modifier = contentModifier,
                             versionName = versionName,
-                            onZoom = ::requestRadarZoom
+                            onZoom = ::requestRadarZoom,
+                            settings = settings,
+                            onSettings = viewModel::openSettings
                         )
                     }
                 }

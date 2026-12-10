@@ -14,13 +14,14 @@ import com.yenot.atm01.core.domain.control.RadarRanges
 import com.yenot.atm01.core.domain.settings.InstrumentSettings
 import com.yenot.atm01.core.domain.settings.ObservationCenter
 import com.yenot.atm01.core.domain.settings.SettingsRepository
+import com.yenot.atm01.core.domain.settings.SettingsSnapshot
 import java.io.IOException
 import java.time.Duration
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.retryWhen
 
 private val Context.instrumentSettingsStore by preferencesDataStore(
@@ -34,26 +35,24 @@ internal class DataStoreSettingsRepository(
 ) : SettingsRepository {
     constructor(context: Context) : this(context.applicationContext.instrumentSettingsStore)
 
-    override val settings: Flow<InstrumentSettings> = flow {
-        var hasEmitted = false
+    override val snapshots: Flow<SettingsSnapshot> = flow {
+        var lastKnown = defaults
         var retryDelayMillis = INITIAL_RETRY_DELAY_MILLIS
 
         store.data
-            .onEach {
-                hasEmitted = true
+            .map {
+                lastKnown = it.toSettings()
                 retryDelayMillis = INITIAL_RETRY_DELAY_MILLIS
+                SettingsSnapshot(lastKnown, available = true)
             }
             .retryWhen { failure, _ ->
                 if (failure !is IOException) return@retryWhen false
-                if (!hasEmitted) {
-                    hasEmitted = true
-                    emit(emptyPreferences())
-                }
+                emit(SettingsSnapshot(lastKnown, available = false))
                 waitBeforeRetry(retryDelayMillis)
                 retryDelayMillis = (retryDelayMillis * 2).coerceAtMost(MAX_RETRY_DELAY_MILLIS)
                 true
             }
-            .collect { emit(it.toSettings()) }
+            .collect { emit(it) }
     }.distinctUntilChanged()
 
     override suspend fun update(transform: (InstrumentSettings) -> InstrumentSettings) {

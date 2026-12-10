@@ -1,0 +1,18 @@
+package com.yenot.atm01.ui.main
+
+import com.yenot.atm01.core.domain.control.METERS_PER_NAUTICAL_MILE
+import com.yenot.atm01.core.domain.settings.DistanceUnit
+import java.text.NumberFormat
+import java.util.Locale
+
+internal fun formatRadarDistance(meters: Double, unit: DistanceUnit, locale: Locale): String {
+    val number = NumberFormat.getNumberInstance(locale).apply {
+        maximumFractionDigits = 2
+        isGroupingUsed = false
+    }
+    val metersPerUnit = when (unit) {
+        DistanceUnit.NM -> METERS_PER_NAUTICAL_MILE
+        DistanceUnit.KM -> 1_000.0
+    }
+    return "${number.format(meters / metersPerUnit)} ${unit.name}"
+}

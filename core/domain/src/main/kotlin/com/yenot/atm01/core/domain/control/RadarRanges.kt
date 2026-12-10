@@ -9,6 +9,8 @@ object RadarRanges {
 
     operator fun contains(rangeMeters: Double): Boolean = rangeMeters in values
 
+    fun optionsMeters(): List<Double> = values.toList()
+
     fun canZoomIn(rangeMeters: Double): Boolean = rangeMeters > values.first()
 
     fun canZoomOut(rangeMeters: Double): Boolean = rangeMeters < values.last()

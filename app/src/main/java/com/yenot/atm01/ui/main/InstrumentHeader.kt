@@ -4,10 +4,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -20,15 +22,19 @@ import java.time.Instant
 import kotlinx.coroutines.delay
 
 @Composable
-internal fun InstrumentHeader(source: IndicatorStatus, modifier: Modifier = Modifier) {
+internal fun InstrumentHeader(source: IndicatorStatus, modifier: Modifier = Modifier, onSettings: (() -> Unit)? = null) {
     FlowRow(
         modifier = modifier.fillMaxWidth().instrumentBar(),
         horizontalArrangement = Arrangement.SpaceBetween,
-        verticalArrangement = Arrangement.spacedBy(AtmDimensions.SpaceXs)
+        verticalArrangement = Arrangement.spacedBy(AtmDimensions.SpaceXs),
+        itemVerticalAlignment = Alignment.CenterVertically
     ) {
         Text(stringResource(R.string.app_name), color = AtmColors.Primary, style = AtmTypography.InstrumentTitle)
         Text(stringResource(source.label), color = source.tone.color, style = AtmTypography.InstrumentTitle)
         UtcClock()
+        if (onSettings != null) {
+            TextButton(onClick = onSettings) { Text("SETTINGS", style = AtmTypography.InstrumentLabel) }
+        }
     }
 }
 

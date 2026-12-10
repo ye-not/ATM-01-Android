@@ -33,8 +33,7 @@ import com.yenot.atm01.core.designsystem.theme.AtmColors
 import com.yenot.atm01.core.designsystem.theme.AtmDimensions
 import com.yenot.atm01.core.designsystem.theme.AtmTheme
 import com.yenot.atm01.core.designsystem.theme.AtmTypography
-import com.yenot.atm01.core.domain.control.METERS_PER_NAUTICAL_MILE
-import java.text.NumberFormat
+import com.yenot.atm01.core.domain.settings.DistanceUnit
 
 private const val RING_COUNT = 4
 private const val OUTER_RADIUS_FRACTION = 0.40f
@@ -45,16 +44,14 @@ private const val DIAGONAL_COMPONENT = 0.7071068f
 fun RadarDisplay(
     state: RadarUiState,
     modifier: Modifier = Modifier,
-    onZoom: ((Int) -> Unit)? = null
+    onZoom: ((Int) -> Unit)? = null,
+    distanceUnit: DistanceUnit = DistanceUnit.NM
 ) {
     val locale = LocalConfiguration.current.locales[0]
-    val ranges = remember(state.rangeMeters, locale) {
-        val formatter = NumberFormat.getNumberInstance(locale).apply {
-            maximumFractionDigits = 2
-            isGroupingUsed = false
+    val ranges = remember(state.rangeMeters, distanceUnit, locale) {
+        (1..RING_COUNT).map { ring ->
+            formatRadarDistance(state.rangeMeters * ring / RING_COUNT, distanceUnit, locale)
         }
-        val radiusNm = state.rangeMeters / METERS_PER_NAUTICAL_MILE
-        (1..RING_COUNT).map { ring -> formatter.format(radiusNm * ring / RING_COUNT) }
     }
 
     Column(
@@ -72,7 +69,7 @@ fun RadarDisplay(
                 style = AtmTypography.InstrumentLabel
             )
             Text(
-                text = stringResource(R.string.radar_range_nm, ranges.last()),
+                text = ranges.last(),
                 color = AtmColors.Primary,
                 style = AtmTypography.InstrumentValue
             )
@@ -135,7 +132,7 @@ private fun RadarScope(ranges: List<String>, modifier: Modifier) {
                 val radius = side * (OUTER_RADIUS_FRACTION * (index + 1) / RING_COUNT)
                 // Place labels on the upper-right arc, between the east and diagonal axes.
                 Text(
-                    text = stringResource(R.string.radar_range_nm, range),
+                    text = range,
                     modifier = Modifier
                         .absoluteOffset(x = radius * 0.8660254f, y = radius * -0.5f)
                         .background(AtmColors.RadarBackground)

@@ -17,6 +17,7 @@ import com.yenot.atm01.core.designsystem.theme.AtmDimensions
 import com.yenot.atm01.core.designsystem.theme.AtmTheme
 import com.yenot.atm01.core.domain.datasource.DataSourceState
 import com.yenot.atm01.core.domain.datasource.DataSourceStatus
+import com.yenot.atm01.core.domain.settings.InstrumentSettings
 import com.yenot.atm01.core.model.Aircraft
 import com.yenot.atm01.core.model.AircraftFlight
 import com.yenot.atm01.core.model.AircraftIdentity
@@ -29,7 +30,9 @@ fun MainScreen(
     state: MainScreenState,
     modifier: Modifier = Modifier,
     versionName: String? = null,
-    onZoom: ((Int) -> Unit)? = null
+    onZoom: ((Int) -> Unit)? = null,
+    settings: InstrumentSettings = InstrumentSettings(),
+    onSettings: (() -> Unit)? = null
 ) {
     val indicators = state.system.toIndicators()
     BoxWithConstraints(modifier.background(AtmColors.Background)) {
@@ -41,9 +44,10 @@ fun MainScreen(
                     start = AtmDimensions.SpaceMd,
                     end = AtmDimensions.SpaceMd,
                     top = AtmDimensions.SpaceMd
-                )
+                ),
+                onSettings = onSettings
             )
-            RadarAndAircraftPanel(state, isLandscape, Modifier.weight(1f).fillMaxWidth(), onZoom)
+            RadarAndAircraftPanel(state, isLandscape, Modifier.weight(1f).fillMaxWidth(), onZoom, settings)
             SystemStatusBar(
                 indicators = indicators,
                 versionName = versionName,
@@ -62,12 +66,13 @@ private fun RadarAndAircraftPanel(
     state: MainScreenState,
     isLandscape: Boolean,
     modifier: Modifier,
-    onZoom: ((Int) -> Unit)?
+    onZoom: ((Int) -> Unit)?,
+    settings: InstrumentSettings
 ) {
     val trackedCount = state.radar.aircraftCount.takeIf { state.system.sourceStatus?.state == DataSourceState.ACTIVE }
     if (isLandscape) {
         Row(modifier) {
-            RadarDisplay(state.radar, Modifier.weight(0.7f).fillMaxHeight(), onZoom)
+            RadarDisplay(state.radar, Modifier.weight(0.7f).fillMaxHeight(), onZoom, settings.distanceUnit)
             AircraftInfoPanel(
                 trackedCount,
                 state.radar.selectedAircraft,
@@ -75,12 +80,13 @@ private fun RadarAndAircraftPanel(
                     top = AtmDimensions.SpaceMd,
                     end = AtmDimensions.SpaceMd,
                     bottom = AtmDimensions.SpaceMd
-                )
+                ),
+                settings = settings
             )
         }
     } else {
         Column(modifier) {
-            RadarDisplay(state.radar, Modifier.weight(1f).fillMaxWidth(), onZoom)
+            RadarDisplay(state.radar, Modifier.weight(1f).fillMaxWidth(), onZoom, settings.distanceUnit)
             AircraftInfoPanel(
                 trackedCount,
                 state.radar.selectedAircraft,
@@ -88,7 +94,8 @@ private fun RadarAndAircraftPanel(
                     start = AtmDimensions.SpaceMd,
                     end = AtmDimensions.SpaceMd,
                     bottom = AtmDimensions.SpaceMd
-                )
+                ),
+                settings = settings
             )
         }
     }

@@ -30,6 +30,7 @@ import com.yenot.atm01.R
 import com.yenot.atm01.core.designsystem.theme.AtmColors
 import com.yenot.atm01.core.designsystem.theme.AtmDimensions
 import com.yenot.atm01.core.designsystem.theme.AtmTypography
+import com.yenot.atm01.core.domain.settings.InstrumentSettings
 import com.yenot.atm01.core.model.Aircraft
 import java.time.Instant
 import kotlinx.coroutines.delay
@@ -38,9 +39,10 @@ import kotlinx.coroutines.delay
 fun AircraftInfoPanel(
     trackedCount: Int?,
     selectedAircraft: Aircraft?,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    settings: InstrumentSettings = InstrumentSettings()
 ) {
-    AircraftInfoPanel(trackedCount, selectedAircraft, modifier, Instant::now)
+    AircraftInfoPanel(trackedCount, selectedAircraft, modifier, Instant::now, settings)
 }
 
 @Composable
@@ -48,7 +50,8 @@ internal fun AircraftInfoPanel(
     trackedCount: Int?,
     selectedAircraft: Aircraft?,
     modifier: Modifier,
-    currentTime: () -> Instant
+    currentTime: () -> Instant,
+    settings: InstrumentSettings = InstrumentSettings()
 ) {
     val locale = LocalConfiguration.current.locales[0]
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -68,8 +71,8 @@ internal fun AircraftInfoPanel(
             tick
         }
     }
-    val values = remember(trackedCount, selectedAircraft, now, locale) {
-        formatAircraftInfo(trackedCount, selectedAircraft, now, locale)
+    val values = remember(trackedCount, selectedAircraft, now, locale, settings) {
+        formatAircraftInfo(trackedCount, selectedAircraft, now, locale, settings)
     }
 
     Column(

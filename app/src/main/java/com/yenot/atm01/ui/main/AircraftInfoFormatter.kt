@@ -1,6 +1,10 @@
 package com.yenot.atm01.ui.main
 
 import com.yenot.atm01.core.domain.control.METERS_PER_NAUTICAL_MILE
+import com.yenot.atm01.core.domain.settings.AltitudeUnit
+import com.yenot.atm01.core.domain.settings.InstrumentSettings
+import com.yenot.atm01.core.domain.settings.SpeedUnit
+import com.yenot.atm01.core.domain.settings.VerticalSpeedUnit
 import com.yenot.atm01.core.model.Aircraft
 import java.math.RoundingMode
 import java.text.NumberFormat
@@ -34,11 +38,18 @@ internal fun formatAircraftInfo(
     trackedCount: Int?,
     aircraft: Aircraft?,
     now: Instant,
-    locale: Locale
+    locale: Locale,
+    settings: InstrumentSettings = InstrumentSettings()
 ): AircraftInfoValues {
     val number = NumberFormat.getIntegerInstance(locale).apply {
         roundingMode = RoundingMode.HALF_UP
     }
+    val verticalNumber = if (settings.verticalSpeedUnit == VerticalSpeedUnit.MPS) {
+        NumberFormat.getNumberInstance(locale).apply {
+            maximumFractionDigits = 2
+            roundingMode = RoundingMode.HALF_UP
+        }
+    } else number
     val position = aircraft?.position
     val motion = aircraft?.motion
     val positionAgeSeconds = position?.updatedAt?.let { Duration.between(it, now).seconds.coerceAtLeast(0) }
@@ -49,15 +60,23 @@ internal fun formatAircraftInfo(
         registration = displayText(aircraft?.identity?.registration),
         aircraftType = displayText(aircraft?.identity?.aircraftType),
         icao24 = displayText(aircraft?.identity?.icao24?.uppercase(Locale.ROOT)),
-        barometricAltitude = number.withUnit(position?.barometricAltitudeMeters?.div(METERS_PER_FOOT), "FT"),
+        barometricAltitude = number.withUnit(
+            position?.barometricAltitudeMeters?.let { if (settings.altitudeUnit == AltitudeUnit.FT) it / METERS_PER_FOOT else it },
+            settings.altitudeUnit.name
+        ),
         groundSpeed = number.withUnit(
-            motion?.groundSpeedMetersPerSecond?.times(SECONDS_PER_HOUR / METERS_PER_NAUTICAL_MILE),
-            "KT"
+            motion?.groundSpeedMetersPerSecond?.let {
+                if (settings.speedUnit == SpeedUnit.KT) it * (SECONDS_PER_HOUR / METERS_PER_NAUTICAL_MILE)
+                else it * (SECONDS_PER_HOUR / 1_000.0)
+            },
+            settings.speedUnit.name
         ),
         track = motion?.trackDegrees?.let { "${number.format(it.roundToInt() % 360)}°" } ?: UNKNOWN,
-        verticalSpeed = number.withUnit(
-            motion?.verticalRateMetersPerSecond?.times(SECONDS_PER_MINUTE / METERS_PER_FOOT),
-            "FPM"
+        verticalSpeed = verticalNumber.withUnit(
+            motion?.verticalRateMetersPerSecond?.let {
+                if (settings.verticalSpeedUnit == VerticalSpeedUnit.FPM) it * (SECONDS_PER_MINUTE / METERS_PER_FOOT) else it
+            },
+            settings.verticalSpeedUnit.name
         ),
         squawk = displayText(aircraft?.squawk),
         departure = displayText(aircraft?.flight?.departureAirport),
@@ -69,7 +88,8 @@ internal fun formatAircraftInfo(
 private fun NumberFormat.withUnit(value: Double?, unit: String): String {
     val finiteValue = value?.takeIf { it.isFinite() } ?: return UNKNOWN
     // Avoid displaying a signed zero when a small negative value rounds to zero.
-    val displayValue = if (finiteValue > -0.5 && finiteValue < 0.5) 0.0 else finiteValue
+    val halfStep = 0.5 * Math.pow(10.0, -maximumFractionDigits.toDouble())
+    val displayValue = if (finiteValue > -halfStep && finiteValue < halfStep) 0.0 else finiteValue
     return "${format(displayValue)} $unit"
 }
 
