@@ -1,6 +1,6 @@
 package com.yenot.atm01.core.domain.control
 
-const val METERS_PER_NAUTICAL_MILE = 1_852.0
+const val METERS_PER_NAUTICAL_MILE = com.yenot.atm01.core.domain.units.METERS_PER_NAUTICAL_MILE
 
 object RadarRanges {
     const val DEFAULT_METERS = 40 * METERS_PER_NAUTICAL_MILE

@@ -1,13 +1,11 @@
 package com.yenot.atm01.core.domain.settings
 
 import com.yenot.atm01.core.domain.control.RadarRanges
+import com.yenot.atm01.core.model.GeoPoint
 import java.time.Duration
 
 data class ObservationCenter(val latitudeDegrees: Double, val longitudeDegrees: Double) {
-    init {
-        require(latitudeDegrees in -90.0..90.0)
-        require(longitudeDegrees in -180.0..180.0)
-    }
+    val coordinates = GeoPoint(latitudeDegrees, longitudeDegrees)
 }
 
 enum class DistanceUnit { NM, KM }

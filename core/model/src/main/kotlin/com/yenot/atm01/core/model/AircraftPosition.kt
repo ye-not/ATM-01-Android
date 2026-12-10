@@ -9,9 +9,9 @@ data class AircraftPosition(
     val geometricAltitudeMeters: Double? = null,
     val updatedAt: Instant? = null
 ) {
+    val coordinates = GeoPoint(latitude, longitude)
+
     init {
-        require(latitude in -90.0..90.0)
-        require(longitude in -180.0..180.0)
         require(barometricAltitudeMeters?.isFinite() != false)
         require(geometricAltitudeMeters?.isFinite() != false)
     }
