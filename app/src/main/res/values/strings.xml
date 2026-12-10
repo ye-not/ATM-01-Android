@@ -8,6 +8,7 @@
     <string name="status_idle">IDLE</string>
     <string name="status_connecting">CONNECTING</string>
     <string name="status_connected">CONNECTED</string>
+    <string name="status_unvalidated">UNVALIDATED</string>
     <string name="status_offline">OFFLINE</string>
     <string name="status_disconnected">DISCONNECTED</string>
     <string name="status_active">ACTIVE</string>

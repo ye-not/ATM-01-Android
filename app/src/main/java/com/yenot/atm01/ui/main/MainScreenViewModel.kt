@@ -13,6 +13,7 @@ import com.yenot.atm01.core.domain.settings.InstrumentSettings
 import com.yenot.atm01.core.domain.settings.SettingsRepository
 import com.yenot.atm01.ui.settings.SettingsDraft
 import com.yenot.atm01.ui.settings.SettingsEditorState
+import com.yenot.atm01.ui.diagnostics.SettingsReadHealth
 import java.io.IOException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -34,6 +35,8 @@ class MainScreenViewModel internal constructor(
 
     private val mutableSettingsAvailable = MutableStateFlow(false)
     val settingsAvailable = mutableSettingsAvailable.asStateFlow()
+    private val mutableSettingsHealth = MutableStateFlow(SettingsReadHealth.LOADING)
+    internal val settingsHealth = mutableSettingsHealth.asStateFlow()
     private val mutableEditor = MutableStateFlow<SettingsEditorState?>(null)
     internal val editor = mutableEditor.asStateFlow()
 
@@ -51,6 +54,7 @@ class MainScreenViewModel internal constructor(
                     }
                     mutableSettings.value = saved
                     mutableSettingsAvailable.value = snapshot.available
+                    mutableSettingsHealth.value = mutableSettingsHealth.value.afterRead(snapshot.available)
                     val openEditor = mutableEditor.value
                     if (snapshot.available && openEditor != null && openEditor.draft == null) {
                         mutableEditor.value = SettingsEditorState(saved, SettingsDraft(saved))

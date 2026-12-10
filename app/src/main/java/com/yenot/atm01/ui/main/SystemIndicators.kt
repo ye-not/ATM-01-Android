@@ -16,6 +16,7 @@ internal enum class IndicatorStatus(@get:StringRes val label: Int, val tone: Ind
     IDLE(R.string.status_idle, IndicatorTone.INACTIVE),
     CONNECTING(R.string.status_connecting, IndicatorTone.CAUTION),
     CONNECTED(R.string.status_connected, IndicatorTone.ACTIVE),
+    UNVALIDATED(R.string.status_unvalidated, IndicatorTone.CAUTION),
     OFFLINE(R.string.status_offline, IndicatorTone.WARNING),
     DISCONNECTED(R.string.status_disconnected, IndicatorTone.INACTIVE),
     ACTIVE(R.string.status_active, IndicatorTone.ACTIVE),
@@ -37,7 +38,9 @@ internal data class SystemIndicators(
 }
 
 internal fun SystemUiState.toIndicators(): SystemIndicators = SystemIndicators(
-    net = internet.toIndicator(IndicatorStatus.OFFLINE),
+    net = if (internet == ConnectionState.CONNECTED && internetValidated == false) {
+        IndicatorStatus.UNVALIDATED
+    } else internet.toIndicator(IndicatorStatus.OFFLINE),
     hardware = hardware.toIndicator(IndicatorStatus.DISCONNECTED),
     source = when (sourceStatus?.state) {
         null -> IndicatorStatus.UNKNOWN

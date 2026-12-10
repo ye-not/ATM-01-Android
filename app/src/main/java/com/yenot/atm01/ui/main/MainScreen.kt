@@ -32,7 +32,8 @@ fun MainScreen(
     versionName: String? = null,
     onZoom: ((Int) -> Unit)? = null,
     settings: InstrumentSettings = InstrumentSettings(),
-    onSettings: (() -> Unit)? = null
+    onSettings: (() -> Unit)? = null,
+    onDiagnostics: (() -> Unit)? = null
 ) {
     val indicators = state.system.toIndicators()
     BoxWithConstraints(modifier.background(AtmColors.Background)) {
@@ -45,7 +46,8 @@ fun MainScreen(
                     end = AtmDimensions.SpaceMd,
                     top = AtmDimensions.SpaceMd
                 ),
-                onSettings = onSettings
+                onSettings = onSettings,
+                onDiagnostics = onDiagnostics
             )
             RadarAndAircraftPanel(state, isLandscape, Modifier.weight(1f).fillMaxWidth(), onZoom, settings)
             SystemStatusBar(

@@ -2,6 +2,7 @@ package com.yenot.atm01.ui.main
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -22,7 +23,12 @@ import java.time.Instant
 import kotlinx.coroutines.delay
 
 @Composable
-internal fun InstrumentHeader(source: IndicatorStatus, modifier: Modifier = Modifier, onSettings: (() -> Unit)? = null) {
+internal fun InstrumentHeader(
+    source: IndicatorStatus,
+    modifier: Modifier = Modifier,
+    onSettings: (() -> Unit)? = null,
+    onDiagnostics: (() -> Unit)? = null
+) {
     FlowRow(
         modifier = modifier.fillMaxWidth().instrumentBar(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -32,8 +38,15 @@ internal fun InstrumentHeader(source: IndicatorStatus, modifier: Modifier = Modi
         Text(stringResource(R.string.app_name), color = AtmColors.Primary, style = AtmTypography.InstrumentTitle)
         Text(stringResource(source.label), color = source.tone.color, style = AtmTypography.InstrumentTitle)
         UtcClock()
-        if (onSettings != null) {
-            TextButton(onClick = onSettings) { Text("SETTINGS", style = AtmTypography.InstrumentLabel) }
+        if (onSettings != null || onDiagnostics != null) {
+            Row {
+                if (onSettings != null) {
+                    TextButton(onClick = onSettings) { Text("SETTINGS", style = AtmTypography.InstrumentLabel) }
+                }
+                if (onDiagnostics != null) {
+                    TextButton(onClick = onDiagnostics) { Text("DIAG", style = AtmTypography.InstrumentLabel) }
+                }
+            }
         }
     }
 }

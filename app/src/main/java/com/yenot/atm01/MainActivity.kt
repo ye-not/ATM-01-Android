@@ -1,6 +1,7 @@
 package com.yenot.atm01
 
 import android.graphics.Color
+import android.net.ConnectivityManager
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -16,7 +17,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.core.content.pm.PackageInfoCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -30,10 +35,15 @@ import com.yenot.atm01.core.designsystem.theme.AtmTheme
 import com.yenot.atm01.core.domain.control.CommandRequest
 import com.yenot.atm01.core.domain.control.ControlCommand
 import com.yenot.atm01.core.domain.control.InputOrigin
+import com.yenot.atm01.data.diagnostics.NetworkDiagnostics
+import com.yenot.atm01.data.diagnostics.observeDefaultNetwork
+import com.yenot.atm01.data.diagnostics.readDeviceDiagnostics
 import com.yenot.atm01.data.settings.DataStoreSettingsRepository
 import com.yenot.atm01.ui.main.MainScreenState
 import com.yenot.atm01.ui.main.MainScreen
 import com.yenot.atm01.ui.main.MainScreenViewModel
+import com.yenot.atm01.ui.main.withNetwork
+import com.yenot.atm01.ui.diagnostics.DiagnosticsScreen
 import com.yenot.atm01.ui.settings.SettingsScreen
 import java.time.Instant
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -52,7 +62,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT))
         @Suppress("DEPRECATION")
-        val versionName = packageManager.getPackageInfo(packageName, 0).versionName
+        val packageInfo = packageManager.getPackageInfo(packageName, 0)
+        val networkUpdates = observeDefaultNetwork(getSystemService(ConnectivityManager::class.java))
+        val readDevice = { readDeviceDiagnostics(this) }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 viewModel.settings.filterNotNull()
@@ -67,6 +79,9 @@ class MainActivity : ComponentActivity() {
                 val settings = viewModel.settings.collectAsStateWithLifecycle().value
                 val editor by viewModel.editor.collectAsStateWithLifecycle()
                 val settingsAvailable by viewModel.settingsAvailable.collectAsStateWithLifecycle()
+                val settingsHealth by viewModel.settingsHealth.collectAsStateWithLifecycle()
+                val network by networkUpdates.collectAsStateWithLifecycle(initialValue = NetworkDiagnostics())
+                var diagnosticsOpen by rememberSaveable { mutableStateOf(false) }
                 Scaffold(
                     modifier = Modifier.fillMaxSize(),
                     contentWindowInsets = if (settings?.immersiveMode == false) {
@@ -82,14 +97,26 @@ class MainActivity : ComponentActivity() {
                             openEditor, settingsAvailable, viewModel::editSettings,
                             viewModel::applySettings, viewModel::closeSettings, contentModifier
                         )
+                    } else if (diagnosticsOpen) {
+                        DiagnosticsScreen(
+                            versionName = packageInfo.versionName,
+                            versionCode = PackageInfoCompat.getLongVersionCode(packageInfo),
+                            network = network,
+                            settingsHealth = settingsHealth,
+                            system = state.system,
+                            readDevice = readDevice,
+                            onBack = { diagnosticsOpen = false },
+                            modifier = contentModifier
+                        )
                     } else if (settings != null) {
                         MainScreen(
-                            state = state,
+                            state = state.copy(system = state.system.withNetwork(network)),
                             modifier = contentModifier,
-                            versionName = versionName,
+                            versionName = packageInfo.versionName,
                             onZoom = ::requestRadarZoom,
                             settings = settings,
-                            onSettings = viewModel::openSettings
+                            onSettings = viewModel::openSettings,
+                            onDiagnostics = { diagnosticsOpen = true }
                         )
                     }
                 }
