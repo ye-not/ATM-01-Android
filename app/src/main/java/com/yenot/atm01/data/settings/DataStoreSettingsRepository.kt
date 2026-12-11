@@ -11,8 +11,10 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.yenot.atm01.core.domain.control.RadarRanges
+import com.yenot.atm01.core.domain.radar.RadarFilters
 import com.yenot.atm01.core.domain.settings.InstrumentSettings
 import com.yenot.atm01.core.domain.settings.ObservationCenter
+import com.yenot.atm01.core.domain.settings.RadarPreferences
 import com.yenot.atm01.core.domain.settings.SettingsRepository
 import com.yenot.atm01.core.domain.settings.SettingsSnapshot
 import java.io.IOException
@@ -74,6 +76,16 @@ internal class DataStoreSettingsRepository(
             preferences[Keys.retention] = settings.historyRetention.toString()
             preferences[Keys.immersive] = settings.immersiveMode
             preferences[Keys.keepOn] = settings.keepScreenOn
+            val radar = settings.radar
+            preferences[Keys.tagMode] = radar.dataTagMode.name
+            preferences[Keys.vectorMode] = radar.vectorMode.name
+            preferences[Keys.trailMode] = radar.trailMode.name
+            preferences[Keys.showGround] = radar.filters.showGround
+            val minimum = radar.filters.minimumAltitudeMeters
+            val maximum = radar.filters.maximumAltitudeMeters
+            if (minimum == null) preferences.remove(Keys.minimumAltitude) else preferences[Keys.minimumAltitude] = minimum
+            if (maximum == null) preferences.remove(Keys.maximumAltitude) else preferences[Keys.maximumAltitude] = maximum
+            preferences[Keys.alertRadius] = radar.alertRadius.name
         }
     }
 
@@ -96,6 +108,10 @@ private fun Preferences.toSettings(): InstrumentSettings {
     }
     val retention = this[Keys.retention]?.let { runCatching { Duration.parse(it) }.getOrNull() }
     val distanceUnit = enumOrDefault(Keys.distance, defaults.distanceUnit)
+    val showGround = this[Keys.showGround] ?: defaults.radar.filters.showGround
+    val filters = RadarFilters(showGround,
+        this[Keys.minimumAltitude]?.takeIf { it.isFinite() },
+        this[Keys.maximumAltitude]?.takeIf { it.isFinite() })
     return InstrumentSettings(
         observationCenter = center,
         initialRangeMeters = RadarRanges.storedMeters(this[Keys.range], distanceUnit),
@@ -105,7 +121,14 @@ private fun Preferences.toSettings(): InstrumentSettings {
         verticalSpeedUnit = enumOrDefault(Keys.verticalSpeed, defaults.verticalSpeedUnit),
         historyRetention = retention?.takeUnless { it.isZero || it.isNegative } ?: defaults.historyRetention,
         immersiveMode = this[Keys.immersive] ?: defaults.immersiveMode,
-        keepScreenOn = this[Keys.keepOn] ?: defaults.keepScreenOn
+        keepScreenOn = this[Keys.keepOn] ?: defaults.keepScreenOn,
+        radar = RadarPreferences(
+            dataTagMode = enumOrDefault(Keys.tagMode, defaults.radar.dataTagMode),
+            vectorMode = enumOrDefault(Keys.vectorMode, defaults.radar.vectorMode),
+            trailMode = enumOrDefault(Keys.trailMode, defaults.radar.trailMode),
+            filters = filters.takeIf { it.isValid } ?: RadarFilters(showGround),
+            alertRadius = enumOrDefault(Keys.alertRadius, defaults.radar.alertRadius)
+        )
     )
 }
 
@@ -123,4 +146,11 @@ private object Keys {
     val retention = stringPreferencesKey("history_retention")
     val immersive = booleanPreferencesKey("immersive_mode")
     val keepOn = booleanPreferencesKey("keep_screen_on")
+    val tagMode = stringPreferencesKey("radar_tag_mode")
+    val vectorMode = stringPreferencesKey("radar_vector_mode")
+    val trailMode = stringPreferencesKey("radar_trail_mode")
+    val showGround = booleanPreferencesKey("radar_show_ground")
+    val minimumAltitude = doublePreferencesKey("radar_min_altitude_meters")
+    val maximumAltitude = doublePreferencesKey("radar_max_altitude_meters")
+    val alertRadius = stringPreferencesKey("radar_alert_radius")
 }

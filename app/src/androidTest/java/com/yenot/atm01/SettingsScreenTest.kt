@@ -116,6 +116,46 @@ class SettingsScreenTest {
         }
     }
 
+    @Test
+    fun persistsRadarEditorAndMainScreenCommandsAcrossRelaunchAndReset() = withSettings { repository ->
+        ActivityScenario.launch(MainActivity::class.java).use {
+            open()
+            choose("Aircraft tags: BASIC", "FULL")
+            choose("Aircraft vectors: 1 MIN", "2 MIN")
+            choose("Aircraft trails: 5 MIN", "10 MIN")
+            choose("Alert radius: 200 NM", "50 NM")
+            composeRule.onNodeWithText("Show ground targets").performScrollTo().performClick()
+            field("Minimum altitude (FT)").performScrollTo().performTextReplacement("-100")
+            field("Maximum altitude (FT)").performScrollTo().performTextReplacement("1000")
+            composeRule.onNodeWithText("APPLY").performClick()
+            waitForText("FILTER ACTIVE · GROUND HIDDEN · MIN -100 FT · MAX 1000 FT")
+            clickControl("Aircraft tags: FULL")
+            clickControl("Aircraft vectors: 2 MIN")
+            clickControl("Aircraft trails: 10 MIN")
+            clickControl("Alert radius: 50 NM")
+            clickControl("Zoom radar in")
+            composeRule.onAllNodesWithText("20 NM").assertCountEquals(2)
+        }
+        ActivityScenario.launch(MainActivity::class.java).use {
+            waitForText("FILTER ACTIVE · GROUND HIDDEN · MIN -100 FT · MAX 1000 FT")
+            composeRule.onAllNodesWithText("40 NM").assertCountEquals(2)
+            composeRule.onNodeWithContentDescription("Aircraft tags: OFF").assertExists()
+            composeRule.onNodeWithContentDescription("Aircraft vectors: 5 MIN").assertExists()
+            composeRule.onNodeWithContentDescription("Aircraft trails: 15 MIN").assertExists()
+            composeRule.onNodeWithContentDescription("Alert radius: 100 NM").assertExists()
+            open()
+            composeRule.onNodeWithText("RESET DEFAULTS").performClick()
+            composeRule.onNodeWithText("RESET").performClick()
+            composeRule.onNodeWithText("APPLY").performClick()
+            waitForText("SETTINGS")
+            assertEquals(InstrumentSettings(), runBlocking { repository.settings.first() })
+        }
+    }
+
+    private fun clickControl(description: String) {
+        composeRule.onNodeWithContentDescription(description).performClick()
+    }
+
     private fun open() {
         waitForText("SETTINGS")
         composeRule.onNodeWithText("SETTINGS").performClick()

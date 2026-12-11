@@ -32,6 +32,8 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.yenot.atm01.core.designsystem.theme.AtmTheme
+import android.widget.Toast
+import com.yenot.atm01.core.domain.control.CommandResult
 import com.yenot.atm01.core.domain.control.InputAction
 import com.yenot.atm01.core.domain.control.InputEvent
 import com.yenot.atm01.core.domain.control.InputMappingResult
@@ -168,7 +170,18 @@ open class MainActivity : ComponentActivity() {
     private fun requestRadarInput(controlId: String, action: InputAction) {
         val mapping = RadarInputMapper.map(InputEvent(controlId, InputOrigin.TOUCHSCREEN, action, Instant.now()))
         if (mapping is InputMappingResult.Mapped) {
-            lifecycleScope.launch { viewModel.dispatch(mapping.request) }
+            lifecycleScope.launch {
+                val result = viewModel.dispatch(mapping.request)
+                if (result is CommandResult.Rejected && controlId in radarPreferenceControls) {
+                    Toast.makeText(this@MainActivity, result.reason, Toast.LENGTH_SHORT).show()
+                }
+            }
         }
     }
 }
+
+
+private val radarPreferenceControls = setOf(
+    RadarInputMapper.DATA_TAGS, RadarInputMapper.VECTORS, RadarInputMapper.TRAILS,
+    RadarInputMapper.FILTERS, RadarInputMapper.ALERTS
+)

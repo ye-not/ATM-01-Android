@@ -64,8 +64,8 @@ private fun RadarFilterDialog(
     var showGround by rememberSaveable { mutableStateOf(filters.showGround) }
     var minimum by rememberSaveable(unit) { mutableStateOf(initialMin) }
     var maximum by rememberSaveable(unit) { mutableStateOf(initialMax) }
-    val minMeters = if (minimum == initialMin) filters.minimumAltitudeMeters else parseAltitude(minimum, unit)
-    val maxMeters = if (maximum == initialMax) filters.maximumAltitudeMeters else parseAltitude(maximum, unit)
+    val minMeters = readAltitude(minimum, filters.minimumAltitudeMeters, unit)
+    val maxMeters = readAltitude(maximum, filters.maximumAltitudeMeters, unit)
     val draft = RadarFilters(showGround, minMeters, maxMeters)
     val invalidMin = minimum.isNotBlank() && minMeters == null
     val invalidMax = maximum.isNotBlank() && maxMeters == null
@@ -120,11 +120,14 @@ private fun RadarFilterDialog(
     )
 }
 
+internal fun readAltitude(text: String, savedMeters: Double?, unit: AltitudeUnit): Double? =
+    if (text == savedMeters?.let { altitudeText(it, unit) }.orEmpty()) savedMeters else parseAltitude(text, unit)
+
 internal fun parseAltitude(text: String, unit: AltitudeUnit): Double? =
     text.trim().replace(',', '.').toDoubleOrNull()
         ?.let { altitudeMeters(it, unit) }?.takeIf { it.isFinite() }
 
-private fun altitudeText(meters: Double, unit: AltitudeUnit): String {
+internal fun altitudeText(meters: Double, unit: AltitudeUnit): String {
     val value = BigDecimal.valueOf(meters)
     val display = if (unit == AltitudeUnit.FT) {
         value.divide(BigDecimal.valueOf(altitudeMeters(1.0, unit)), MathContext.DECIMAL128)

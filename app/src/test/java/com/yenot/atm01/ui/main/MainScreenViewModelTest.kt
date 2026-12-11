@@ -170,7 +170,7 @@ class MainScreenViewModelTest {
         assertEquals(ControlCommand.DataTagMode.BASIC, before.dataTagMode)
         for (next in listOf(ControlCommand.DataTagMode.FULL, ControlCommand.DataTagMode.OFF, ControlCommand.DataTagMode.BASIC)) {
             assertEquals(CommandResult.Executed, model.dispatch(request(ControlCommand.Radar.CycleDataTagMode, InputOrigin.HARDWARE)))
-            assertEquals(before.copy(dataTagMode = next), model.state.value.radar)
+            assertEquals(before.copy(preferences = before.preferences.copy(dataTagMode = next)), model.state.value.radar)
         }
     }
 

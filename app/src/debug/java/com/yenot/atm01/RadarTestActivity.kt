@@ -21,6 +21,10 @@ import com.yenot.atm01.core.domain.tracking.AircraftTracker
 import com.yenot.atm01.core.domain.tracking.TrackingClock
 import com.yenot.atm01.core.domain.tracking.TrackingPolicy
 import com.yenot.atm01.core.domain.tracking.TrackingTime
+import com.yenot.atm01.core.domain.settings.InstrumentSettings
+import com.yenot.atm01.core.domain.settings.RadarPreferences
+import com.yenot.atm01.core.domain.settings.SettingsRepository
+import com.yenot.atm01.core.domain.settings.SettingsSnapshot
 import com.yenot.atm01.core.model.Aircraft
 import com.yenot.atm01.core.model.AircraftFlight
 import com.yenot.atm01.core.model.AircraftIdentity
@@ -29,7 +33,6 @@ import com.yenot.atm01.core.model.AircraftPosition
 import com.yenot.atm01.data.settings.DataStoreSettingsRepository
 import com.yenot.atm01.ui.main.MainScreenState
 import com.yenot.atm01.ui.main.MainScreenViewModel
-import com.yenot.atm01.ui.main.RadarUiState
 import com.yenot.atm01.ui.main.SystemUiState
 import java.time.Duration
 import java.time.Instant
@@ -38,7 +41,11 @@ import kotlin.math.sqrt
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.launch
 
 /** Explicit ADB entry point in debug builds. No launcher entry or live source. */
@@ -50,18 +57,8 @@ class RadarTestActivity : MainActivity() {
         val source = SyntheticRadarSource(scenario)
         val tracker = AircraftTracker(TEST_SOURCE, TrackingPolicy(seconds(10), seconds(20), seconds(if (scenario == "trails-events") 180 else 40), 1000), source.clock)
         val model = MainScreenViewModel(
-            MainScreenState(
-                radar = RadarUiState(
-                    dataTagMode = DataTagMode.entries.firstOrNull { it.name == intent.getStringExtra("tagMode") }
-                        ?: DataTagMode.BASIC,
-                    trailMode = RadarTrailMode.entries.firstOrNull { it.name == intent.getStringExtra("trailMode") }
-                        ?: RadarTrailMode.MINUTES_5,
-                    vectorMode = RadarVectorMode.entries.firstOrNull { it.name == intent.getStringExtra("vectorMode") }
-                        ?: RadarVectorMode.MINUTE_1
-                ),
-                system = SystemUiState(sourceName = "TEST DATA")
-            ),
-            DataStoreSettingsRepository(applicationContext),
+            MainScreenState(system = SystemUiState(sourceName = "TEST DATA")),
+            scenarioSettings(),
             tracker.snapshots,
             (tracker::motionTime).takeIf { source.moving }
         )
@@ -75,6 +72,37 @@ class RadarTestActivity : MainActivity() {
         model.viewModelScope.launch { tracker.collect(source, query, ticks) }
         return model
     }
+    private fun scenarioSettings(): SettingsRepository {
+        val stored = DataStoreSettingsRepository(applicationContext)
+        val tags = DataTagMode.entries.firstOrNull { it.name == intent.getStringExtra("tagMode") }
+        val vectors = RadarVectorMode.entries.firstOrNull { it.name == intent.getStringExtra("vectorMode") }
+        val trails = RadarTrailMode.entries.firstOrNull { it.name == intent.getStringExtra("trailMode") }
+        if (tags == null && vectors == null && trails == null) return stored
+        return ScenarioSettings(stored) {
+            copy(dataTagMode = tags ?: dataTagMode, vectorMode = vectors ?: vectorMode, trailMode = trails ?: trailMode)
+        }
+    }
+}
+
+/** Intent overrides belong to the fixture and must not overwrite saved instrument settings. */
+private class ScenarioSettings(
+    stored: SettingsRepository,
+    overrideModes: RadarPreferences.() -> RadarPreferences
+) : SettingsRepository {
+    private val session = MutableStateFlow<SettingsSnapshot?>(null)
+    private val mutex = Mutex()
+    override val snapshots = combine(stored.snapshots, session) { saved, local ->
+        local ?: saved.copy(settings = saved.settings.copy(radar = saved.settings.radar.overrideModes()))
+    }
+
+    override suspend fun update(transform: (InstrumentSettings) -> InstrumentSettings) {
+        mutex.withLock {
+            session.value = SettingsSnapshot(transform(snapshots.first { it.available }.settings), available = true)
+        }
+    }
+
+    override suspend fun resetToDefaults() = update { InstrumentSettings() }
+
 }
 
 private const val TEST_SOURCE = "synthetic-radar-test"

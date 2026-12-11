@@ -1,5 +1,10 @@
 package com.yenot.atm01.core.domain.settings
 
+import com.yenot.atm01.core.domain.control.ControlCommand.DataTagMode
+import com.yenot.atm01.core.domain.radar.AlertRadius
+import com.yenot.atm01.core.domain.radar.RadarFilters
+import com.yenot.atm01.core.domain.radar.RadarTrailMode
+import com.yenot.atm01.core.domain.radar.RadarVectorMode
 import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -20,6 +25,21 @@ class InstrumentSettingsTest {
         assertEquals(Duration.ofDays(7), settings.historyRetention)
         assertTrue(settings.immersiveMode)
         assertTrue(settings.keepScreenOn)
+    }
+
+    @Test
+    fun radarPreferencesKeepExistingDefaultsAndRejectInvertedBounds() {
+        val radar = InstrumentSettings().radar
+        assertEquals(DataTagMode.BASIC, radar.dataTagMode)
+        assertEquals(RadarVectorMode.MINUTE_1, radar.vectorMode)
+        assertEquals(RadarTrailMode.MINUTES_5, radar.trailMode)
+        assertTrue(radar.filters.showGround)
+        assertNull(radar.filters.minimumAltitudeMeters)
+        assertNull(radar.filters.maximumAltitudeMeters)
+        assertEquals(AlertRadius.NM_200, radar.alertRadius)
+        assertThrows(IllegalArgumentException::class.java) {
+            RadarPreferences(filters = RadarFilters(minimumAltitudeMeters = 200.0, maximumAltitudeMeters = 100.0))
+        }
     }
 
     @Test

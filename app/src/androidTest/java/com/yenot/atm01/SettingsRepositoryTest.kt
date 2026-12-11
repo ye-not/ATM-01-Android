@@ -7,7 +7,13 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.yenot.atm01.core.domain.control.ControlCommand.DataTagMode
+import com.yenot.atm01.core.domain.radar.AlertRadius
+import com.yenot.atm01.core.domain.radar.RadarFilters
+import com.yenot.atm01.core.domain.radar.RadarTrailMode
+import com.yenot.atm01.core.domain.radar.RadarVectorMode
 import com.yenot.atm01.core.domain.settings.AltitudeUnit
+import com.yenot.atm01.core.domain.settings.RadarPreferences
 import com.yenot.atm01.core.domain.settings.DistanceUnit
 import com.yenot.atm01.core.domain.settings.InstrumentSettings
 import com.yenot.atm01.core.domain.settings.ObservationCenter
@@ -67,7 +73,9 @@ class SettingsRepositoryTest {
             verticalSpeedUnit = VerticalSpeedUnit.MPS,
             historyRetention = Duration.ofDays(12),
             immersiveMode = false,
-            keepScreenOn = false
+            keepScreenOn = false,
+            radar = RadarPreferences(DataTagMode.FULL, RadarVectorMode.OFF, RadarTrailMode.MINUTES_15,
+                RadarFilters(false, -30.48, 304.8), AlertRadius.NM_25)
         )
         withFile { file ->
             withStore(file) { repository ->
@@ -128,6 +136,36 @@ class SettingsRepositoryTest {
                     InstrumentSettings(keepScreenOn = false),
                     DataStoreSettingsRepository(store).settings.first()
                 )
+            } finally {
+                job.cancelAndJoin()
+            }
+        }
+    }
+
+    @Test
+    fun ignoresInvalidNewKeysAndRemovesDisabledBoundsWithoutResettingOtherSettings() = runBlocking {
+        withFile { file ->
+            val job = SupervisorJob()
+            try {
+                val store = PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.IO + job)) { file }
+                val min = doublePreferencesKey("radar_min_altitude_meters")
+                val max = doublePreferencesKey("radar_max_altitude_meters")
+                store.edit {
+                    it[min] = 100.0
+                    it[max] = 50.0
+                    it[stringPreferencesKey("radar_alert_radius")] = "unknown"
+                    it[booleanPreferencesKey("radar_show_ground")] = false
+                    it[booleanPreferencesKey("keep_screen_on")] = false
+                }
+                val repository = DataStoreSettingsRepository(store)
+                val decoded = repository.settings.first()
+                assertEquals(InstrumentSettings(keepScreenOn = false,
+                    radar = RadarPreferences(filters = RadarFilters(showGround = false))), decoded)
+                repository.update { it.copy(radar = it.radar.copy(filters = RadarFilters(false, -30.48, null))) }
+                assertEquals(-30.48, store.data.first()[min])
+                assertEquals(null, store.data.first()[max])
+                repository.resetToDefaults()
+                assertEquals(InstrumentSettings(), repository.settings.first())
             } finally {
                 job.cancelAndJoin()
             }

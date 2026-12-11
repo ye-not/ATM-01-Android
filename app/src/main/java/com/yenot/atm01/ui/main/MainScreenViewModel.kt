@@ -19,6 +19,7 @@ import com.yenot.atm01.core.domain.radar.sampleRadarMotion
 import com.yenot.atm01.core.domain.tracking.TrackKey
 import com.yenot.atm01.core.domain.tracking.TrackState
 import com.yenot.atm01.core.domain.settings.InstrumentSettings
+import com.yenot.atm01.core.domain.settings.RadarPreferences
 import com.yenot.atm01.core.domain.settings.SettingsRepository
 import com.yenot.atm01.core.domain.tracking.AirspaceSnapshot
 import com.yenot.atm01.ui.settings.SettingsDraft
@@ -150,7 +151,8 @@ class MainScreenViewModel internal constructor(
         mutableState.value = current.copy(radar = radar.copy(
             rangeMeters = range,
             distanceUnit = settings.distanceUnit,
-            navigation = navigation
+            navigation = navigation,
+            preferences = settings.radar
         ))
     }
 
@@ -199,10 +201,39 @@ class MainScreenViewModel internal constructor(
 
         override fun supports(command: ControlCommand): Boolean = command is ControlCommand.Radar
 
-        override suspend fun execute(request: CommandRequest): CommandResult = radarStateMutex.withLock {
+        override suspend fun execute(request: CommandRequest): CommandResult = when (val command = request.command) {
+            ControlCommand.Radar.CycleDataTagMode -> updateRadarPreferences {
+                val modes = ControlCommand.DataTagMode.entries
+                copy(dataTagMode = modes[(dataTagMode.ordinal + 1) % modes.size])
+            }
+
+            ControlCommand.Radar.CycleVectorMode -> updateRadarPreferences {
+                val modes = RadarVectorMode.entries
+                copy(vectorMode = modes[(vectorMode.ordinal + 1) % modes.size])
+            }
+
+            ControlCommand.Radar.CycleTrailMode -> updateRadarPreferences {
+                val modes = RadarTrailMode.entries
+                copy(trailMode = modes[(trailMode.ordinal + 1) % modes.size])
+            }
+
+            is ControlCommand.Radar.SetFilters -> {
+                if (!command.filters.isValid) CommandResult.Rejected("Invalid altitude range")
+                else updateRadarPreferences { copy(filters = command.filters) }
+            }
+
+            ControlCommand.Radar.CycleAlertRadius -> updateRadarPreferences {
+                val radii = AlertRadius.entries
+                copy(alertRadius = radii[(alertRadius.ordinal + 1) % radii.size])
+            }
+
+            else -> executeTransientCommand(command)
+        }
+
+        private suspend fun executeTransientCommand(command: ControlCommand): CommandResult = radarStateMutex.withLock {
             val current = mutableState.value
             val radar = current.radar
-            val updatedRadar = when (val command = request.command) {
+            val updatedRadar = when (command) {
                 is ControlCommand.Radar.ChangeZoom -> {
                     radar.copy(rangeMeters = RadarRanges.change(radar.rangeMeters, command.steps, radar.distanceUnit))
                 }
@@ -219,32 +250,7 @@ class MainScreenViewModel internal constructor(
                     radar.copy(rangeMeters = range, navigation = navigation, followEnabled = false)
                 }
 
-                ControlCommand.Radar.CycleDataTagMode -> {
-                    val modes = ControlCommand.DataTagMode.entries
-                    radar.copy(dataTagMode = modes[(radar.dataTagMode.ordinal + 1) % modes.size])
-                }
-
-                ControlCommand.Radar.CycleVectorMode -> {
-                    val modes = RadarVectorMode.entries
-                    radar.copy(vectorMode = modes[(radar.vectorMode.ordinal + 1) % modes.size])
-                }
-
-                ControlCommand.Radar.CycleTrailMode -> {
-                    val modes = RadarTrailMode.entries
-                    radar.copy(trailMode = modes[(radar.trailMode.ordinal + 1) % modes.size])
-                }
-
                 ControlCommand.Radar.Recenter -> radar.recenter()
-
-                is ControlCommand.Radar.SetFilters -> {
-                    if (!command.filters.isValid) return@withLock CommandResult.Rejected("Invalid altitude range")
-                    radar.copy(filters = command.filters)
-                }
-
-                ControlCommand.Radar.CycleAlertRadius -> {
-                    val radii = AlertRadius.entries
-                    radar.copy(alertRadius = radii[(radar.alertRadius.ordinal + 1) % radii.size])
-                }
 
                 ControlCommand.Radar.ToggleFollow -> when {
                     radar.followEnabled -> radar.copy(followEnabled = false)
@@ -271,6 +277,25 @@ class MainScreenViewModel internal constructor(
             }
 
             applyCommandState(current, updatedRadar)
+        }
+    }
+
+    // DataStore applies each edit to the latest stored settings without holding the radar-state mutex.
+    private suspend fun updateRadarPreferences(
+        transform: RadarPreferences.() -> RadarPreferences
+    ): CommandResult {
+        val repository = settingsRepository
+        if (repository == null) return radarStateMutex.withLock {
+            val current = mutableState.value
+            val radar = current.radar
+            applyCommandState(current, radar.copy(preferences = radar.preferences.transform()))
+        }
+        if (!mutableSettingsAvailable.value) return CommandResult.Rejected("Settings storage is unavailable.")
+        return try {
+            repository.update { stored -> stored.copy(radar = stored.radar.transform()) }
+            CommandResult.Executed
+        } catch (_: IOException) {
+            CommandResult.Rejected("Could not save radar settings. Try again.")
         }
     }
 

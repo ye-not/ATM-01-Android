@@ -22,7 +22,8 @@ data class InstrumentSettings(
     val verticalSpeedUnit: VerticalSpeedUnit = VerticalSpeedUnit.FPM,
     val historyRetention: Duration = Duration.ofDays(7),
     val immersiveMode: Boolean = true,
-    val keepScreenOn: Boolean = true
+    val keepScreenOn: Boolean = true,
+    val radar: RadarPreferences = RadarPreferences()
 ) {
     init {
         require(initialRangeMeters in RadarRanges.optionsMeters(distanceUnit))

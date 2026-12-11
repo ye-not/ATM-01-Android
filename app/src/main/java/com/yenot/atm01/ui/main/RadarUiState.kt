@@ -1,13 +1,9 @@
 package com.yenot.atm01.ui.main
 
-import com.yenot.atm01.core.domain.control.ControlCommand.DataTagMode
 import com.yenot.atm01.core.domain.control.RadarRanges
-import com.yenot.atm01.core.domain.radar.AlertRadius
-import com.yenot.atm01.core.domain.radar.RadarFilters
 import com.yenot.atm01.core.domain.radar.RadarNavigation
-import com.yenot.atm01.core.domain.radar.RadarVectorMode
-import com.yenot.atm01.core.domain.radar.RadarTrailMode
 import com.yenot.atm01.core.domain.settings.DistanceUnit
+import com.yenot.atm01.core.domain.settings.RadarPreferences
 import com.yenot.atm01.core.domain.tracking.AirspaceSnapshot
 import com.yenot.atm01.core.domain.tracking.TrackKey
 import com.yenot.atm01.core.domain.tracking.TrackState
@@ -19,17 +15,19 @@ data class RadarUiState(
     val selectedTrackKey: TrackKey? = null,
     val distanceUnit: DistanceUnit = DistanceUnit.NM,
     val navigation: RadarNavigation = RadarNavigation(),
-    val dataTagMode: DataTagMode = DataTagMode.BASIC,
-    val vectorMode: RadarVectorMode = RadarVectorMode.MINUTE_1,
-    val trailMode: RadarTrailMode = RadarTrailMode.MINUTES_5,
-    val filters: RadarFilters = RadarFilters(),
-    val alertRadius: AlertRadius = AlertRadius.NM_200,
+    val preferences: RadarPreferences = RadarPreferences(),
     val followEnabled: Boolean = false,
     val lastLostAircraft: Aircraft? = null
 ) {
     init {
         require(rangeMeters in RadarRanges.optionsMeters(distanceUnit))
     }
+
+    val dataTagMode get() = preferences.dataTagMode
+    val vectorMode get() = preferences.vectorMode
+    val trailMode get() = preferences.trailMode
+    val filters get() = preferences.filters
+    val alertRadius get() = preferences.alertRadius
 
     val canZoomIn: Boolean
         get() = RadarRanges.canZoomIn(rangeMeters, distanceUnit)

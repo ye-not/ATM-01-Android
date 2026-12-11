@@ -1,14 +1,19 @@
 package com.yenot.atm01.ui.settings
 
+import com.yenot.atm01.core.domain.settings.AltitudeUnit
 import com.yenot.atm01.core.domain.settings.InstrumentSettings
 import com.yenot.atm01.core.domain.settings.ObservationCenter
+import com.yenot.atm01.ui.main.altitudeText
+import com.yenot.atm01.ui.main.readAltitude
 import java.time.Duration
 
 internal data class SettingsDraft(
     val values: InstrumentSettings,
     val latitude: String = values.observationCenter?.latitudeDegrees?.toString().orEmpty(),
     val longitude: String = values.observationCenter?.longitudeDegrees?.toString().orEmpty(),
-    val historyDays: String = values.historyRetention.toDays().toString()
+    val historyDays: String = values.historyRetention.toDays().toString(),
+    val minimumAltitude: String = values.radar.filters.minimumAltitudeMeters?.let { altitudeText(it, values.altitudeUnit) }.orEmpty(),
+    val maximumAltitude: String = values.radar.filters.maximumAltitudeMeters?.let { altitudeText(it, values.altitudeUnit) }.orEmpty()
 ) {
     val coordinateError: String?
         get() = when {
@@ -22,11 +27,42 @@ internal data class SettingsDraft(
     val historyError: String?
         get() = if (retention() == null) "Enter a positive number of days." else null
 
+    private val filters
+        get() = values.radar.filters.copy(
+            minimumAltitudeMeters = readAltitude(minimumAltitude, values.radar.filters.minimumAltitudeMeters, values.altitudeUnit),
+            maximumAltitudeMeters = readAltitude(maximumAltitude, values.radar.filters.maximumAltitudeMeters, values.altitudeUnit)
+        )
+
+    val altitudeError: String?
+        get() {
+            val parsed = filters
+            return when {
+                minimumAltitude.isNotBlank() && parsed.minimumAltitudeMeters == null ||
+                    maximumAltitude.isNotBlank() && parsed.maximumAltitudeMeters == null -> "Enter a finite altitude."
+                !parsed.isValid -> "Minimum must not exceed maximum."
+                else -> null
+            }
+        }
+
+    fun withAltitudeUnit(unit: AltitudeUnit): SettingsDraft {
+        if (unit == values.altitudeUnit) return this
+        val parsed = filters
+        return copy(
+            values = values.copy(altitudeUnit = unit),
+            minimumAltitude = parsed.minimumAltitudeMeters?.let { altitudeText(it, unit) } ?: minimumAltitude,
+            maximumAltitude = parsed.maximumAltitudeMeters?.let { altitudeText(it, unit) } ?: maximumAltitude
+        )
+    }
+
     fun validatedSettings(): InstrumentSettings? {
-        if (coordinateError != null) return null
+        if (coordinateError != null || altitudeError != null) return null
         val duration = retention() ?: return null
         val center = if (latitude.isBlank()) null else ObservationCenter(latitude.coordinate(), longitude.coordinate())
-        return values.copy(observationCenter = center, historyRetention = duration)
+        return values.copy(
+            observationCenter = center,
+            historyRetention = duration,
+            radar = values.radar.copy(filters = filters)
+        )
     }
 
     private fun retention(): Duration? {

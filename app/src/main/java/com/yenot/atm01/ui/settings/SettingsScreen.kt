@@ -43,7 +43,12 @@ import androidx.compose.ui.unit.dp
 import com.yenot.atm01.core.designsystem.theme.AtmColors
 import com.yenot.atm01.core.designsystem.theme.AtmDimensions
 import com.yenot.atm01.core.designsystem.theme.AtmTypography
+import com.yenot.atm01.core.domain.control.ControlCommand.DataTagMode
 import com.yenot.atm01.core.domain.control.RadarRanges
+import com.yenot.atm01.core.domain.radar.AlertRadius
+import com.yenot.atm01.core.domain.radar.RadarTrailMode
+import com.yenot.atm01.core.domain.radar.RadarVectorMode
+import com.yenot.atm01.core.domain.settings.RadarPreferences
 import com.yenot.atm01.core.domain.settings.AltitudeUnit
 import com.yenot.atm01.core.domain.settings.DistanceUnit
 import com.yenot.atm01.core.domain.settings.InstrumentSettings
@@ -88,16 +93,18 @@ internal fun SettingsScreen(
                     Row(scroll, horizontalArrangement = Arrangement.spacedBy(AtmDimensions.SpaceMd)) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(AtmDimensions.SpaceMd)) {
                             RadarConfiguration(draft, enabled, onEdit)
-                            SystemSettings(draft, enabled, onEdit)
+                            RadarPresentation(draft, enabled, onEdit)
                         }
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(AtmDimensions.SpaceMd)) {
                             DisplayUnits(draft, enabled, onEdit)
+                            SystemSettings(draft, enabled, onEdit)
                             DataStorage(draft, enabled, onEdit)
                         }
                     }
                 } else {
                     Column(scroll, verticalArrangement = Arrangement.spacedBy(AtmDimensions.SpaceMd)) {
                         RadarConfiguration(draft, enabled, onEdit)
+                        RadarPresentation(draft, enabled, onEdit)
                         DisplayUnits(draft, enabled, onEdit)
                         SystemSettings(draft, enabled, onEdit)
                         DataStorage(draft, enabled, onEdit)
@@ -114,7 +121,7 @@ internal fun SettingsScreen(
                     onApply()
                 },
                 enabled = available && draft != null && !editor.saving &&
-                    draft.coordinateError == null && draft.historyError == null
+                    draft.coordinateError == null && draft.historyError == null && draft.altitudeError == null
             ) {
                 Text(if (editor.saving) "SAVING…" else "APPLY", style = AtmTypography.InstrumentLabel)
             }
@@ -146,10 +153,10 @@ internal fun SettingsScreen(
 @Composable
 private fun RadarConfiguration(draft: SettingsDraft, enabled: Boolean, onEdit: ((SettingsDraft) -> SettingsDraft) -> Unit) {
     Section("RADAR CONFIGURATION") {
-        CoordinateField("Latitude", draft.latitude, enabled, draft.coordinateError != null) { value ->
+        SignedDecimalField("Latitude", draft.latitude, enabled, draft.coordinateError != null) { value ->
             onEdit { it.copy(latitude = value) }
         }
-        CoordinateField("Longitude", draft.longitude, enabled, draft.coordinateError != null) { value ->
+        SignedDecimalField("Longitude", draft.longitude, enabled, draft.coordinateError != null) { value ->
             onEdit { it.copy(longitude = value) }
         }
         draft.coordinateError?.let { Text(it, color = AtmColors.Warning, style = AtmTypography.Status) }
@@ -157,6 +164,41 @@ private fun RadarConfiguration(draft: SettingsDraft, enabled: Boolean, onEdit: (
             "Initial range", draft.values.initialRangeMeters, RadarRanges.optionsMeters(draft.values.distanceUnit), enabled,
             label = { formatRadarDistance(it, draft.values.distanceUnit, Locale.US) }
         ) { value -> onEdit { it.copy(values = it.values.copy(initialRangeMeters = value)) } }
+    }
+}
+
+@Composable
+private fun RadarPresentation(draft: SettingsDraft, enabled: Boolean, onEdit: ((SettingsDraft) -> SettingsDraft) -> Unit) {
+    val radar = draft.values.radar
+    val unit = draft.values.altitudeUnit
+    fun editRadar(change: RadarPreferences.() -> RadarPreferences) {
+        onEdit { it.copy(values = it.values.copy(radar = it.values.radar.change())) }
+    }
+    Section("RADAR DISPLAY") {
+        SettingChoice("Aircraft tags", radar.dataTagMode, DataTagMode.entries, enabled, { it.name }) { mode ->
+            editRadar { copy(dataTagMode = mode) }
+        }
+        SettingChoice("Aircraft vectors", radar.vectorMode, RadarVectorMode.entries, enabled, { it.label }) { mode ->
+            editRadar { copy(vectorMode = mode) }
+        }
+        SettingChoice("Aircraft trails", radar.trailMode, RadarTrailMode.entries, enabled, { it.label }) { mode ->
+            editRadar { copy(trailMode = mode) }
+        }
+        SettingChoice("Alert radius", radar.alertRadius, AlertRadius.entries, enabled, { it.label }) { radius ->
+            editRadar { copy(alertRadius = radius) }
+        }
+        SettingSwitch("Show ground targets", radar.filters.showGround, enabled) { show ->
+            editRadar { copy(filters = filters.copy(showGround = show)) }
+        }
+        SignedDecimalField("Minimum altitude (${unit.name})", draft.minimumAltitude, enabled, draft.altitudeError != null) { value ->
+            onEdit { it.copy(minimumAltitude = value) }
+        }
+        SignedDecimalField("Maximum altitude (${unit.name})", draft.maximumAltitude, enabled, draft.altitudeError != null) { value ->
+            onEdit { it.copy(maximumAltitude = value) }
+        }
+        Text(draft.altitudeError ?: "Leave either limit blank to disable it.",
+            color = if (draft.altitudeError == null) AtmColors.TextSecondary else AtmColors.Warning,
+            style = AtmTypography.Status)
     }
 }
 
@@ -172,7 +214,7 @@ private fun DisplayUnits(draft: SettingsDraft, enabled: Boolean, onEdit: ((Setti
             }
         }
         SettingChoice("Altitude", draft.values.altitudeUnit, AltitudeUnit.entries, enabled, { it.name }) { value ->
-            onEdit { it.copy(values = it.values.copy(altitudeUnit = value)) }
+            onEdit { it.withAltitudeUnit(value) }
         }
         SettingChoice("Speed", draft.values.speedUnit, SpeedUnit.entries, enabled, { it.name }) { value ->
             onEdit { it.copy(values = it.values.copy(speedUnit = value)) }
@@ -226,7 +268,7 @@ private fun Section(title: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun CoordinateField(name: String, value: String, enabled: Boolean, invalid: Boolean, onChange: (String) -> Unit) {
+private fun SignedDecimalField(name: String, value: String, enabled: Boolean, invalid: Boolean, onChange: (String) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(AtmDimensions.SpaceSm), verticalAlignment = Alignment.CenterVertically) {
         OutlinedTextField(
             value = value, onValueChange = onChange, label = { Text(name) },
