@@ -84,6 +84,7 @@ private fun RadarAndAircraftPanel(
     motionTime: (() -> TrackingPredictionTime)?
 ) {
     val trackedCount = state.radar.airspace.trackedCount
+    val positionTime = remember(motionTime) { { motionTime?.invoke()?.now ?: Instant.now() } }
     if (isLandscape) {
         Row(modifier) {
             RadarDisplay(state.radar, Modifier.weight(0.7f).fillMaxHeight(), onRadarInput, testData, settings, motionTime)
@@ -95,6 +96,7 @@ private fun RadarAndAircraftPanel(
                     end = AtmDimensions.SpaceMd,
                     bottom = AtmDimensions.SpaceMd
                 ),
+                currentTime = positionTime,
                 settings = settings,
                 emergency = state.radar.airspace.emergencies[state.radar.selectedTrackKey]?.category,
                 targetLost = state.radar.selectedLost
@@ -111,6 +113,7 @@ private fun RadarAndAircraftPanel(
                     end = AtmDimensions.SpaceMd,
                     bottom = AtmDimensions.SpaceMd
                 ),
+                currentTime = positionTime,
                 settings = settings,
                 emergency = state.radar.airspace.emergencies[state.radar.selectedTrackKey]?.category,
                 targetLost = state.radar.selectedLost

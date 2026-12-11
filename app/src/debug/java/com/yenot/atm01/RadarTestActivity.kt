@@ -17,6 +17,9 @@ import com.yenot.atm01.core.domain.radar.AircraftSymbol
 import com.yenot.atm01.core.domain.radar.RadarVectorMode
 import com.yenot.atm01.core.domain.radar.RadarTrailMode
 import com.yenot.atm01.core.domain.radar.UUEE_REFERENCE
+import com.yenot.atm01.core.domain.simulator.SimulatorConfig
+import com.yenot.atm01.core.domain.simulator.SimulatorScenario
+import com.yenot.atm01.core.domain.simulator.SyntheticAircraftSource
 import com.yenot.atm01.core.domain.tracking.AircraftTracker
 import com.yenot.atm01.core.domain.tracking.TrackingClock
 import com.yenot.atm01.core.domain.tracking.TrackingPolicy
@@ -54,17 +57,32 @@ class RadarTestActivity : MainActivity() {
     override val testData = true
 
     override fun createMainScreenModel(): MainScreenViewModel {
+        val simulatorScenario = SimulatorScenario.entries.firstOrNull {
+            scenario.equals("sim-${it.name.replace('_', '-')}", ignoreCase = true)
+        }
+        if (simulatorScenario != null) {
+            val source = SyntheticAircraftSource(SimulatorConfig(
+                scenario = simulatorScenario,
+                seed = intent.getIntExtra("seed", 0),
+                denseTargetCount = intent.getIntExtra("targetCount", 100).coerceIn(1, 1000)
+            ))
+            return createRadarModel(source, source.clock, moving = true)
+        }
         val source = SyntheticRadarSource(scenario)
-        val tracker = AircraftTracker(TEST_SOURCE, TrackingPolicy(seconds(10), seconds(20), seconds(if (scenario == "trails-events") 180 else 40), 1000), source.clock)
+        return createRadarModel(source, source.clock, source.moving)
+    }
+
+    private fun createRadarModel(source: AircraftDataSource, clock: TrackingClock, moving: Boolean): MainScreenViewModel {
+        val tracker = AircraftTracker(source.info.id, TrackingPolicy(seconds(10), seconds(20), seconds(if (scenario == "trails-events") 180 else 40), 1000), clock)
         val model = MainScreenViewModel(
-            MainScreenState(system = SystemUiState(sourceName = "TEST DATA")),
+            MainScreenState(system = SystemUiState(sourceName = source.info.displayName)),
             scenarioSettings(),
             tracker.snapshots,
-            (tracker::motionTime).takeIf { source.moving }
+            (tracker::motionTime).takeIf { moving }
         )
         val query = AircraftQuery(UUEE_REFERENCE.latitudeDegrees, UUEE_REFERENCE.longitudeDegrees, 160_000.0)
         val ticks = flow {
-            while (source.moving) {
+            while (moving) {
                 delay(250)
                 emit(Unit)
             }
