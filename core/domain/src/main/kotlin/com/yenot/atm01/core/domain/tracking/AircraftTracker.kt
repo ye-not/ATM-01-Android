@@ -1,5 +1,6 @@
 package com.yenot.atm01.core.domain.tracking
 
+import com.yenot.atm01.core.domain.events.EmergencyEvents
 import com.yenot.atm01.core.domain.datasource.AircraftDataSource
 import com.yenot.atm01.core.domain.datasource.AircraftQuery
 import com.yenot.atm01.core.domain.datasource.AircraftSnapshot
@@ -37,6 +38,7 @@ class AircraftTracker(
     private val origin = clock.now()
     private var elapsed = origin.elapsed
     private val tracks = LinkedHashMap<TrackKey, TrackedAircraft>()
+    private val emergencies = EmergencyEvents()
     private val history = TrackHistory(policy.maxTrailPointsPerTrack)
     // Recent expirations prevent undated repeats from being reinserted indefinitely.
     private val retired = LinkedHashSet<TrackKey>()
@@ -135,6 +137,7 @@ class AircraftTracker(
             val known = aliases[identity.id].orEmpty()
             val localKey = TrackKey(sourceId, TrackKeyKind.SOURCE_LOCAL, identity.id)
             if (known.size > 1 && tracks.remove(localKey) != null) {
+                emergencies.lose(localKey)
                 history.remove(localKey)
                 retire(localKey)
             }
@@ -172,6 +175,7 @@ class AircraftTracker(
             val aliases = (merged.promotedFrom + (local to existing.trackedSince)).entries
                 .toList().takeLast(policy.maxTargets).associate { it.key to it.value }
             tracks[canonical] = merged.copy(promotedFrom = java.util.Collections.unmodifiableMap(aliases))
+            emergencies.promote(local, canonical)
             history.promote(local, canonical)
         }
         if (retired.remove(local) && canonical !in tracks) retire(canonical)
@@ -194,8 +198,10 @@ class AircraftTracker(
         if (old == null) {
             if ((!fresh && (dated != null || key in retired)) || tracks.size >= policy.maxTargets) return
             retired.remove(key)
-            tracks[key] = TrackedAircraft(observation, position, evidence, now,
+            val created = TrackedAircraft(observation, position, evidence, now,
                 if (fresh) TrackState.CURRENT else TrackState.STALE)
+            tracks[key] = created
+            emergencies.observe(key, created, metadataChanged = true)
             history.append(key, position?.position)
             return
         }
@@ -204,6 +210,7 @@ class AircraftTracker(
         val updated = next.copy(state = classify(next, now))
         if (updated != old) {
             tracks[key] = updated
+            emergencies.observe(key, updated, updated.latestObservation !== old.latestObservation)
             if (updated.positionObservation !== old.positionObservation) {
                 history.append(key, updated.positionObservation?.position)
             }
@@ -268,12 +275,17 @@ class AircraftTracker(
                 if (entry.key.kind == TrackKeyKind.ICAO24) {
                     retire(TrackKey(sourceId, TrackKeyKind.SOURCE_LOCAL, track.latestObservation.identity.id))
                 }
+                emergencies.lose(entry.key)
                 history.remove(entry.key)
                 iterator.remove()
             } else {
                 history.prune(entry.key, cutoff)
                 val lifecycle = classify(track, now)
-                if (lifecycle != track.state) entry.setValue(track.copy(state = lifecycle))
+                if (lifecycle != track.state) {
+                    val updated = track.copy(state = lifecycle)
+                    entry.setValue(updated)
+                    emergencies.observe(entry.key, updated, metadataChanged = false)
+                }
             }
         }
     }
@@ -287,6 +299,6 @@ class AircraftTracker(
         val trails = history.snapshot(now)
         if (trails !== previous.history || status != previous.status || query != previous.lastSuccessfulQuery ||
             reportedCount != previous.reportedCount || tracks != previous.targets
-        ) state.value = AirspaceSnapshot(status, query, reportedCount, tracks, trails)
+        ) state.value = AirspaceSnapshot(status, query, reportedCount, tracks, trails, emergencies.retained, emergencies.closed)
     }
 }

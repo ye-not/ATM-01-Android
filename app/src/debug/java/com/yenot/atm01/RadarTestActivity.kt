@@ -18,8 +18,6 @@ import com.yenot.atm01.core.domain.radar.RadarVectorMode
 import com.yenot.atm01.core.domain.radar.RadarTrailMode
 import com.yenot.atm01.core.domain.radar.UUEE_REFERENCE
 import com.yenot.atm01.core.domain.tracking.AircraftTracker
-import com.yenot.atm01.core.domain.tracking.TrackKey
-import com.yenot.atm01.core.domain.tracking.TrackKeyKind
 import com.yenot.atm01.core.domain.tracking.TrackingClock
 import com.yenot.atm01.core.domain.tracking.TrackingPolicy
 import com.yenot.atm01.core.domain.tracking.TrackingTime
@@ -47,8 +45,6 @@ import kotlinx.coroutines.launch
 class RadarTestActivity : MainActivity() {
     private val scenario by lazy { intent.getStringExtra("scenario") ?: "categories" }
     override val testData = true
-    override val confirmedEmergencies: Set<TrackKey>
-        get() = if (scenario == "states") emergencyKeys else emptySet()
 
     override fun createMainScreenModel(): MainScreenViewModel {
         val source = SyntheticRadarSource(scenario)
@@ -84,7 +80,6 @@ class RadarTestActivity : MainActivity() {
 private const val TEST_SOURCE = "synthetic-radar-test"
 private val start = Instant.parse("2026-01-01T00:00:00Z")
 private fun seconds(time: Long) = Duration.ofSeconds(time)
-private val emergencyKeys = (3..5).map { TrackKey(TEST_SOURCE, TrackKeyKind.SOURCE_LOCAL, "test-$it") }.toSet()
 
 internal class SyntheticRadarSource(private val scenario: String) : AircraftDataSource {
     override val info = DataSourceInfo(TEST_SOURCE, "TEST DATA", DataSourceType.SIMULATOR, false)
@@ -182,8 +177,13 @@ internal class SyntheticRadarSource(private val scenario: String) : AircraftData
         val records = when (scenario) {
             "states" -> (0..5).map { index ->
                 aircraft(index, AircraftSymbol.AIRPLANE, (index % 3 - 1) * 0.62,
-                    if (index < 3) 0.32 else -0.32, 0)
+                    if (index < 3) 0.32 else -0.32, 0).copy(squawk = emergencyCode(index - 3))
             }
+            "emergencies" -> listOf(
+                aircraft(0, AircraftSymbol.AIRPLANE, -0.60, 0.40, 0).copy(squawk = emergencyCode(0)),
+                aircraft(1, AircraftSymbol.HELICOPTER, 2.50, 0.0, 0).copy(squawk = emergencyCode(1)),
+                aircraft(2, AircraftSymbol.AIRPLANE, 6.25, 0.0, 0).copy(squawk = emergencyCode(2))
+            )
             "tags" -> (0..5).map { index ->
                 aircraft(index, AircraftSymbol.entries[index], (index % 3 - 1) * 0.7,
                     if (index < 3) 0.4 else -0.4, 0)
@@ -206,6 +206,8 @@ internal class SyntheticRadarSource(private val scenario: String) : AircraftData
             emit(DataSourceEvent.Snapshot(snapshot(query, listOf(records[0].at(elapsed), records[3].at(elapsed)))))
         }
     }
+
+    private fun emergencyCode(index: Int): String? = listOf("7500", "7600", "7700").getOrNull(index)
 
     private fun categories(): List<Aircraft> = AircraftSymbol.entries.mapIndexed { index, symbol ->
         aircraft(index, symbol, (index % 3 - 1) * 0.62, if (index < 3) 0.43 else -0.31, 0, index % 3)

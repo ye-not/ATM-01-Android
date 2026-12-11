@@ -1,6 +1,7 @@
 package com.yenot.atm01.ui.main
 
 import com.yenot.atm01.core.domain.radar.RadarVectorMode
+import com.yenot.atm01.core.domain.radar.AlertRadius
 import com.yenot.atm01.core.domain.radar.RadarTrailMode
 import com.yenot.atm01.core.domain.tracking.TrackingPredictionTime
 import androidx.lifecycle.ViewModel
@@ -238,6 +239,11 @@ class MainScreenViewModel internal constructor(
                 is ControlCommand.Radar.SetFilters -> {
                     if (!command.filters.isValid) return@withLock CommandResult.Rejected("Invalid altitude range")
                     radar.copy(filters = command.filters)
+                }
+
+                ControlCommand.Radar.CycleAlertRadius -> {
+                    val radii = AlertRadius.entries
+                    radar.copy(alertRadius = radii[(radar.alertRadius.ordinal + 1) % radii.size])
                 }
 
                 ControlCommand.Radar.ToggleFollow -> when {

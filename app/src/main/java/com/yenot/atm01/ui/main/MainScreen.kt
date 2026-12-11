@@ -41,7 +41,6 @@ fun MainScreen(
     settings: InstrumentSettings = InstrumentSettings(),
     onSettings: (() -> Unit)? = null,
     onDiagnostics: (() -> Unit)? = null,
-    confirmedEmergencies: Set<TrackKey> = emptySet(),
     testData: Boolean = false,
     motionTime: (() -> TrackingPredictionTime)? = null
 ) {
@@ -60,7 +59,7 @@ fun MainScreen(
                 onDiagnostics = onDiagnostics
             )
             RadarAndAircraftPanel(state, isLandscape, Modifier.weight(1f).fillMaxWidth(), onRadarInput, settings,
-                confirmedEmergencies, testData, motionTime)
+                testData, motionTime)
             SystemStatusBar(
                 indicators = indicators,
                 versionName = versionName,
@@ -81,14 +80,13 @@ private fun RadarAndAircraftPanel(
     modifier: Modifier,
     onRadarInput: ((String, InputAction) -> Unit)?,
     settings: InstrumentSettings,
-    confirmedEmergencies: Set<TrackKey>,
     testData: Boolean,
     motionTime: (() -> TrackingPredictionTime)?
 ) {
     val trackedCount = state.radar.airspace.trackedCount
     if (isLandscape) {
         Row(modifier) {
-            RadarDisplay(state.radar, Modifier.weight(0.7f).fillMaxHeight(), onRadarInput, confirmedEmergencies, testData, settings, motionTime)
+            RadarDisplay(state.radar, Modifier.weight(0.7f).fillMaxHeight(), onRadarInput, testData, settings, motionTime)
             AircraftInfoPanel(
                 trackedCount,
                 state.radar.selectedAircraft,
@@ -98,12 +96,13 @@ private fun RadarAndAircraftPanel(
                     bottom = AtmDimensions.SpaceMd
                 ),
                 settings = settings,
+                emergency = state.radar.airspace.emergencies[state.radar.selectedTrackKey]?.category,
                 targetLost = state.radar.selectedLost
             )
         }
     } else {
         Column(modifier) {
-            RadarDisplay(state.radar, Modifier.weight(1f).fillMaxWidth(), onRadarInput, confirmedEmergencies, testData, settings, motionTime)
+            RadarDisplay(state.radar, Modifier.weight(1f).fillMaxWidth(), onRadarInput, testData, settings, motionTime)
             AircraftInfoPanel(
                 trackedCount,
                 state.radar.selectedAircraft,
@@ -113,6 +112,7 @@ private fun RadarAndAircraftPanel(
                     bottom = AtmDimensions.SpaceMd
                 ),
                 settings = settings,
+                emergency = state.radar.airspace.emergencies[state.radar.selectedTrackKey]?.category,
                 targetLost = state.radar.selectedLost
             )
         }

@@ -58,6 +58,8 @@ import com.yenot.atm01.core.domain.radar.PreparedRadarTargets
 import com.yenot.atm01.core.domain.radar.RadarTargetMark
 import androidx.compose.ui.graphics.PathEffect
 import com.yenot.atm01.core.domain.radar.prepareTargets
+import com.yenot.atm01.core.domain.events.AviationEventState
+import com.yenot.atm01.core.domain.events.EmergencyCategory
 import com.yenot.atm01.core.domain.settings.InstrumentSettings
 import com.yenot.atm01.core.domain.tracking.AirspaceSnapshot
 import com.yenot.atm01.core.domain.tracking.TrackKey
@@ -77,7 +79,6 @@ fun RadarDisplay(
     state: RadarUiState,
     modifier: Modifier = Modifier,
     onRadarInput: ((String, InputAction) -> Unit)? = null,
-    confirmedEmergencies: Set<TrackKey> = emptySet(),
     testData: Boolean = false,
     settings: InstrumentSettings = InstrumentSettings(),
     motionTime: (() -> TrackingPredictionTime)? = null
@@ -108,6 +109,12 @@ fun RadarDisplay(
                     text = ranges.last(),
                     color = AtmColors.Primary,
                     style = AtmTypography.InstrumentValue
+                )
+                RadarZoomButton(
+                    symbol = "ALERTS ${state.alertRadius.label}",
+                    description = "Alert radius: ${state.alertRadius.label}",
+                    enabled = onRadarInput != null,
+                    onClick = { onRadarInput?.invoke(RadarInputMapper.ALERTS, InputAction.Tap) }
                 )
                 RadarFilterControl(state.filters, settings.altitudeUnit, onRadarInput)
             }
@@ -168,7 +175,7 @@ fun RadarDisplay(
             }
         }
 
-        RadarScope(ranges, state, onRadarInput, confirmedEmergencies, testData, TagUnits(settings), motionTime, Modifier.weight(1f).fillMaxWidth())
+        RadarScope(ranges, state, onRadarInput, testData, TagUnits(settings), motionTime, Modifier.weight(1f).fillMaxWidth())
     }
 }
 
@@ -224,7 +231,6 @@ private fun RadarScope(
     ranges: List<String>,
     state: RadarUiState,
     onRadarInput: ((String, InputAction) -> Unit)?,
-    confirmedEmergencies: Set<TrackKey>,
     testData: Boolean,
     units: TagUnits,
     motionTime: (() -> TrackingPredictionTime)?,
@@ -240,6 +246,19 @@ private fun RadarScope(
     }
     val airspace = state.airspace
     val sourceId = airspace.status?.sourceId
+    val confirmedEmergencies = airspace.emergencies.keys
+    val reference = state.navigation.reference
+    val alertText = remember(reference, state.alertRadius, airspace.emergencies) {
+        val alerts = state.alertRadius.matching(reference, airspace.emergencies.values)
+        if (alerts.isEmpty()) null else {
+            val counts = alerts.groupingBy { it.category }.eachCount()
+            val summary = EmergencyCategory.entries.mapNotNull { category ->
+                counts[category]?.let { "${category.label} $it" }
+            }.joinToString(" · ")
+            val lost = alerts.count { it.state == AviationEventState.DATA_LOST }
+            "ALERT ACTIVE · $summary" + if (lost > 0) " · DATA LOST $lost" else ""
+        }
+    }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val style = aircraftTagStyle()
     val tagMode = state.dataTagMode
@@ -284,7 +303,8 @@ private fun RadarScope(
     }
     val viewport = geometry?.viewport
     val published = prepared?.takeIf { airspace.targets.isNotEmpty() && it.geometry === geometry &&
-        it.airspace.status?.sourceId == sourceId && it.hiddenTracks == hiddenTracks }
+        it.airspace.status?.sourceId == sourceId && it.hiddenTracks == hiddenTracks &&
+        it.airspace.emergencies.keys == confirmedEmergencies }
     val marks = published?.presentation?.marks.orEmpty()
     val tags = published?.takeIf { it.selection == selection }?.tags?.takeIf { it.mode == tagMode && it.units == units && it.style == style }
     val vectorsVisible = published?.vectorMode == vectorMode && vectorMode != RadarVectorMode.OFF
@@ -327,6 +347,14 @@ private fun RadarScope(
                 }
             }
             if (tags != null && tags.placements.isNotEmpty()) AircraftTags(tags, Modifier.matchParentSize())
+        }
+        if (alertText != null) {
+            Text(
+                alertText,
+                Modifier.align(Alignment.TopStart).background(AtmColors.RadarBackground).padding(AtmDimensions.SpaceXs),
+                color = AtmColors.Warning,
+                style = AtmTypography.Status
+            )
         }
         if (testData) {
             Text(

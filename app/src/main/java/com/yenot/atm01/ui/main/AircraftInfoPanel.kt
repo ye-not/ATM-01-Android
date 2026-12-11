@@ -30,6 +30,7 @@ import com.yenot.atm01.R
 import com.yenot.atm01.core.designsystem.theme.AtmColors
 import com.yenot.atm01.core.designsystem.theme.AtmDimensions
 import com.yenot.atm01.core.designsystem.theme.AtmTypography
+import com.yenot.atm01.core.domain.events.EmergencyCategory
 import com.yenot.atm01.core.domain.settings.InstrumentSettings
 import com.yenot.atm01.core.model.Aircraft
 import java.time.Instant
@@ -41,9 +42,10 @@ fun AircraftInfoPanel(
     selectedAircraft: Aircraft?,
     modifier: Modifier = Modifier,
     settings: InstrumentSettings = InstrumentSettings(),
-    targetLost: Boolean = false
+    targetLost: Boolean = false,
+    emergency: EmergencyCategory? = null
 ) {
-    AircraftInfoPanel(trackedCount, selectedAircraft, modifier, Instant::now, settings, targetLost)
+    AircraftInfoPanel(trackedCount, selectedAircraft, modifier, Instant::now, settings, targetLost, emergency)
 }
 
 @Composable
@@ -53,7 +55,8 @@ internal fun AircraftInfoPanel(
     modifier: Modifier,
     currentTime: () -> Instant,
     settings: InstrumentSettings = InstrumentSettings(),
-    targetLost: Boolean = false
+    targetLost: Boolean = false,
+    emergency: EmergencyCategory? = null
 ) {
     val locale = LocalConfiguration.current.locales[0]
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -90,6 +93,9 @@ internal fun AircraftInfoPanel(
             color = AtmColors.Primary,
             style = AtmTypography.InstrumentTitle
         )
+        if (emergency != null) {
+            Text("${emergency.squawk} · ${emergency.label}", color = AtmColors.Warning, style = AtmTypography.InstrumentLabel)
+        }
         if (targetLost) Text("TARGET LOST", color = AtmColors.Caution, style = AtmTypography.InstrumentLabel)
         AircraftInfoField(R.string.aircraft_tracked, values.trackedCount)
         HorizontalDivider(color = AtmColors.Border)

@@ -37,7 +37,6 @@ import com.yenot.atm01.core.domain.control.InputEvent
 import com.yenot.atm01.core.domain.control.InputMappingResult
 import com.yenot.atm01.core.domain.control.InputOrigin
 import com.yenot.atm01.core.domain.control.RadarInputMapper
-import com.yenot.atm01.core.domain.tracking.TrackKey
 import com.yenot.atm01.data.diagnostics.NetworkDiagnostics
 import com.yenot.atm01.data.diagnostics.observeDefaultNetwork
 import com.yenot.atm01.data.diagnostics.readDeviceDiagnostics
@@ -67,7 +66,6 @@ open class MainActivity : ComponentActivity() {
         MainScreenViewModel(MainScreenState(), DataStoreSettingsRepository(applicationContext))
 
     protected open val testData: Boolean get() = false
-    protected open val confirmedEmergencies: Set<TrackKey> get() = emptySet()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -138,7 +136,6 @@ open class MainActivity : ComponentActivity() {
                             settings = settings,
                             onSettings = viewModel::openSettings,
                             onDiagnostics = { diagnosticsOpen = true },
-                            confirmedEmergencies = confirmedEmergencies,
                             testData = testData,
                             motionTime = viewModel.motionTime
                         )

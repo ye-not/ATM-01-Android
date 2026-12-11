@@ -8,6 +8,7 @@ object RadarInputMapper : InputMapper {
     const val TRAILS = "radar.trails"
     const val FOLLOW = "radar.follow"
     const val CLEAR_SELECTION = "radar.clear-selection"
+    const val ALERTS = "radar.alerts"
     const val FILTERS = "radar.filters"
     const val SURFACE = "radar.surface"
 
@@ -26,6 +27,8 @@ object RadarInputMapper : InputMapper {
             event.controlId == FOLLOW && (action == InputAction.Tap || action == InputAction.Press) ->
                 ControlCommand.Radar.ToggleFollow
             event.controlId == CLEAR_SELECTION && action == InputAction.Tap -> ControlCommand.Radar.ClearSelection
+            event.controlId == ALERTS && (action == InputAction.Tap || action == InputAction.Press) ->
+                ControlCommand.Radar.CycleAlertRadius
             event.controlId == FILTERS && action is InputAction.SetFilters -> ControlCommand.Radar.SetFilters(action.filters)
             event.controlId == SURFACE && action is InputAction.SelectTrack ->
                 action.key?.let { ControlCommand.Radar.SelectTrack(it) } ?: ControlCommand.Radar.ClearSelection

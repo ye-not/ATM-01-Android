@@ -10,6 +10,9 @@ import com.yenot.atm01.core.domain.datasource.DataSourceInfo
 import com.yenot.atm01.core.domain.datasource.DataSourceState
 import com.yenot.atm01.core.domain.datasource.DataSourceStatus
 import com.yenot.atm01.core.domain.datasource.DataSourceType
+import com.yenot.atm01.core.domain.events.AviationEventState
+import com.yenot.atm01.core.domain.events.EmergencyCategory
+import com.yenot.atm01.core.domain.radar.RadarFilters
 import com.yenot.atm01.core.model.Aircraft
 import com.yenot.atm01.core.model.AircraftFlight
 import com.yenot.atm01.core.model.AircraftIdentity
@@ -308,6 +311,80 @@ class AircraftTrackerTest {
         clock.moveTo(40 * 31L)
         tracker.advanceTime()
         assertTrue(current.targets.isEmpty())
+    }
+
+    @Test
+    fun emergencyObservationsAreDeduplicatedAndOnlyExplicitCodesCloseOrChangeAnEvent() = runTest {
+        val first = aircraft().copy(squawk = "7500", flight = AircraftFlight("TEST001"))
+        send(first, first)
+        val hijack = current.emergencies.values.single()
+        assertEquals(EmergencyCategory.HIJACK, hijack.category)
+        assertEquals("TEST001", hijack.callsign)
+        clock.moveTo(1)
+        send(aircraft(positionTime = 1).copy(squawk = "7500"))
+        assertEquals(hijack.id, current.emergencies.values.single().id)
+        assertEquals(clock.utc, current.emergencies.values.single().lastObservedAt)
+        clock.moveTo(2)
+        send(aircraft(positionTime = 2))
+        assertEquals(hijack.id, current.emergencies.values.single().id)
+        assertEquals(UTC.plusSeconds(1), current.emergencies.values.single().lastObservedAt)
+        assertEquals(aircraft(positionTime = 2).position?.coordinates, current.emergencies.values.single().lastPosition)
+        send(aircraft(positionTime = 0).copy(squawk = "1200"))
+        assertTrue(current.recentEvents.isEmpty())
+        clock.moveTo(3)
+        send(aircraft(positionTime = 3).copy(squawk = "7600"))
+        val radioFailure = current.emergencies.values.single()
+        assertEquals(EmergencyCategory.RADIO_FAILURE, radioFailure.category)
+        assertNotEquals(hijack.id, radioFailure.id)
+        assertEquals(AviationEventState.CHANGED, current.recentEvents.single().state)
+        clock.moveTo(4)
+        send(aircraft(positionTime = 4).copy(squawk = "1200"))
+        assertTrue(current.emergencies.isEmpty())
+        assertEquals(AviationEventState.CLEARED, current.recentEvents.last().state)
+    }
+
+    @Test
+    fun keyPromotionAndLossPreserveEmergencyAndFilterBypassUntilRemoval() = runTest {
+        send(aircraft().copy(squawk = "7700", motion = AircraftMotion(onGround = true)))
+        val id = current.emergencies.values.single().id
+        clock.moveTo(1)
+        send(aircraft(icao = "aabbcc", positionTime = 1).copy(motion = AircraftMotion(onGround = true)))
+        val key = icao("aabbcc")
+        assertEquals(id, current.emergencies.getValue(key).id)
+        val filters = RadarFilters(showGround = false)
+        assertEquals(setOf(key), filters.hiddenTracks(current.targets, null, emptySet()))
+        assertTrue(filters.hiddenTracks(current.targets, null, current.emergencies.keys).isEmpty())
+        clock.moveTo(12)
+        tracker.advanceTime()
+        assertEquals(TrackState.STALE, only.state)
+        assertEquals(AviationEventState.ACTIVE, current.emergencies.getValue(key).state)
+        clock.moveTo(22)
+        tracker.advanceTime()
+        assertEquals(TrackState.LOST, only.state)
+        assertEquals(AviationEventState.DATA_LOST, current.emergencies.getValue(key).state)
+        clock.moveTo(23)
+        send(aircraft(icao = "aabbcc", positionTime = 23))
+        assertEquals(id, current.emergencies.getValue(key).id)
+        assertEquals(AviationEventState.ACTIVE, current.emergencies.getValue(key).state)
+        clock.moveTo(54)
+        tracker.advanceTime()
+        assertTrue(current.emergencies.isEmpty())
+        assertEquals(id, current.recentEvents.single().id)
+        assertEquals(AviationEventState.DATA_LOST, current.recentEvents.single().state)
+    }
+
+    @Test
+    fun closedEmergencyMemoryIsBounded() = runTest {
+        repeat(260) { index ->
+            val start = index * 2L
+            clock.moveTo(start)
+            send(aircraft(positionTime = start).copy(squawk = "7700"))
+            clock.moveTo(start + 1)
+            send(aircraft(positionTime = start + 1).copy(squawk = "1200"))
+        }
+        assertEquals(256, current.recentEvents.size)
+        assertEquals(UTC.plusSeconds(8), current.recentEvents.first().firstObservedAt)
+        assertTrue(current.emergencies.isEmpty())
     }
 
     private val current get() = tracker.snapshots.value

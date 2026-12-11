@@ -40,6 +40,8 @@ sealed interface ControlCommand {
 
         data class SetFilters(val filters: RadarFilters) : Radar
 
+        data object CycleAlertRadius : Radar
+
         data object ToggleFollow : Radar
 
         data object ClearSelection : Radar
