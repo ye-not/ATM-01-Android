@@ -40,9 +40,10 @@ fun AircraftInfoPanel(
     trackedCount: Int?,
     selectedAircraft: Aircraft?,
     modifier: Modifier = Modifier,
-    settings: InstrumentSettings = InstrumentSettings()
+    settings: InstrumentSettings = InstrumentSettings(),
+    targetLost: Boolean = false
 ) {
-    AircraftInfoPanel(trackedCount, selectedAircraft, modifier, Instant::now, settings)
+    AircraftInfoPanel(trackedCount, selectedAircraft, modifier, Instant::now, settings, targetLost)
 }
 
 @Composable
@@ -51,7 +52,8 @@ internal fun AircraftInfoPanel(
     selectedAircraft: Aircraft?,
     modifier: Modifier,
     currentTime: () -> Instant,
-    settings: InstrumentSettings = InstrumentSettings()
+    settings: InstrumentSettings = InstrumentSettings(),
+    targetLost: Boolean = false
 ) {
     val locale = LocalConfiguration.current.locales[0]
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -88,6 +90,7 @@ internal fun AircraftInfoPanel(
             color = AtmColors.Primary,
             style = AtmTypography.InstrumentTitle
         )
+        if (targetLost) Text("TARGET LOST", color = AtmColors.Caution, style = AtmTypography.InstrumentLabel)
         AircraftInfoField(R.string.aircraft_tracked, values.trackedCount)
         HorizontalDivider(color = AtmColors.Border)
         AircraftInfoField(R.string.aircraft_callsign, values.callsign)

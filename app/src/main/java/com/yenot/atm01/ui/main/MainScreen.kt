@@ -97,7 +97,8 @@ private fun RadarAndAircraftPanel(
                     end = AtmDimensions.SpaceMd,
                     bottom = AtmDimensions.SpaceMd
                 ),
-                settings = settings
+                settings = settings,
+                targetLost = state.radar.selectedLost
             )
         }
     } else {
@@ -111,7 +112,8 @@ private fun RadarAndAircraftPanel(
                     end = AtmDimensions.SpaceMd,
                     bottom = AtmDimensions.SpaceMd
                 ),
-                settings = settings
+                settings = settings,
+                targetLost = state.radar.selectedLost
             )
         }
     }

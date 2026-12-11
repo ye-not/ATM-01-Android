@@ -168,7 +168,10 @@ class AircraftTracker(
     private fun promote(local: TrackKey, canonical: TrackKey) {
         val existing = tracks.remove(local)
         if (existing != null) {
-            tracks.merge(canonical, existing, ::mergeTracks)
+            val merged = tracks[canonical]?.let { mergeTracks(it, existing) } ?: existing
+            val aliases = (merged.promotedFrom + (local to existing.trackedSince)).entries
+                .toList().takeLast(policy.maxTargets).associate { it.key to it.value }
+            tracks[canonical] = merged.copy(promotedFrom = java.util.Collections.unmodifiableMap(aliases))
             history.promote(local, canonical)
         }
         if (retired.remove(local) && canonical !in tracks) retire(canonical)

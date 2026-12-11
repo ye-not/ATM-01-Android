@@ -64,9 +64,11 @@ class AircraftTrackerTest {
     @Test
     fun missingIcaoUsesSourceIdAndCanBePromotedAndUpdatedThroughAnUnambiguousAlias() = runTest {
         send(aircraft("A"), aircraft("B"))
+        val originalStart = current.targets.getValue(local("A")).trackedSince
         assertEquals(setOf(local("A"), local("B")), current.targets.keys)
         clock.moveTo(1)
         send(aircraft("A", "AABBCC", 1))
+        assertEquals(originalStart, current.targets.getValue(icao("aabbcc")).promotedFrom[local("A")])
         assertEquals(setOf(icao("aabbcc"), local("B")), current.targets.keys)
         clock.moveTo(2)
         send(aircraft("A", positionTime = 2).copy(flight = AircraftFlight("TEST002")))

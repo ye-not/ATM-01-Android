@@ -28,9 +28,13 @@ internal class RadarPinchSteps {
     }
 }
 
-internal fun Modifier.radarGestures(onGesture: (RadarGesture) -> Unit): Modifier = pointerInput(Unit) {
+internal fun Modifier.radarGestures(
+    onTap: (Offset) -> Unit = {},
+    onGesture: (RadarGesture) -> Unit
+): Modifier = pointerInput(Unit) {
     awaitEachGesture {
-        awaitFirstDown(requireUnconsumed = true)
+        val down = awaitFirstDown(requireUnconsumed = true)
+        var tap = true
         var drag = Offset.Zero
         var dragging = false
         var pinch = RadarPinchSteps()
@@ -40,6 +44,14 @@ internal fun Modifier.radarGestures(onGesture: (RadarGesture) -> Unit): Modifier
             val event = awaitPointerEvent()
             if (event.changes.any { it.isConsumed }) break
             val pressed = event.changes.count { it.pressed }
+            val first = event.changes.firstOrNull { it.id == down.id }
+            if (pressed > 1 || size != viewportSize || first == null ||
+                (first.position - down.position).getDistance() > viewConfiguration.touchSlop) tap = false
+            if (pressed == 0 && tap && !dragging && first != null) {
+                onTap(first.position)
+                first.consume()
+                break
+            }
             if (size != viewportSize || event.changes.any { it.pressed != it.previousPressed } || restart) {
                 drag = Offset.Zero
                 dragging = false
@@ -69,6 +81,7 @@ internal fun Modifier.radarGestures(onGesture: (RadarGesture) -> Unit): Modifier
                 restart = true
                 continue
             }
+            tap = false
             onGesture(RadarGesture(size.width.toDouble(), size.height.toDouble(), from.toScreenPoint(), to.toScreenPoint(), steps))
             event.changes.filter { it.pressed }.forEach { it.consume() }
         } while (event.changes.any { it.pressed })

@@ -26,7 +26,7 @@ internal suspend fun placeAircraftTags(
     priorityKey: TrackKey? = null,
     reserveDebugLegend: Boolean = false
 ): List<TagPlacement> {
-    if (mode == DataTagMode.OFF || inputs.isEmpty()) return emptyList()
+    if ((mode == DataTagMode.OFF && priorityKey == null) || inputs.isEmpty()) return emptyList()
     val context = currentCoroutineContext()
     val occupied = TagOccupancy(width, height, metrics.cellSize)
     if (reserveDebugLegend) occupied.fill((width - 48 * metrics.cellSize).coerceAtLeast(0.0), 0.0,
@@ -48,6 +48,7 @@ internal suspend fun placeAircraftTags(
     return buildList {
         for (input in ordered) {
             context.ensureActive()
+            if (mode == DataTagMode.OFF && input.key != priorityKey) continue
             fun fit(text: TagText, full: Boolean): TagPlacement? {
                 val preferred = previous[input.key]
                 fun trySlot(slot: Int): TagPlacement? {
@@ -64,8 +65,18 @@ internal suspend fun placeAircraftTags(
                 }
                 return null
             }
-            val placement = (if (mode == DataTagMode.FULL || input.key == priorityKey)
-                input.full?.let { fit(it, true) } else null) ?: fit(input.basic, false)
+            val full = input.full
+            val placement = when {
+                input.key == priorityKey && full != null -> fit(full, true) ?: run {
+                    val (x, y) = tagOrigin(input.mark.point, full, 0, metrics)
+                    val left = x.coerceIn(0.0, (width - full.width).coerceAtLeast(0.0))
+                    val top = y.coerceIn(0.0, (height - full.height).coerceAtLeast(0.0))
+                    occupied.fill(left, top, left + full.width, top + full.height)
+                    TagPlacement(input, full, true, 0, left, top)
+                }
+                mode == DataTagMode.FULL && full != null -> fit(full, true) ?: fit(input.basic, false)
+                else -> fit(input.basic, false)
+            }
             if (placement != null) add(placement)
         }
         context.ensureActive()

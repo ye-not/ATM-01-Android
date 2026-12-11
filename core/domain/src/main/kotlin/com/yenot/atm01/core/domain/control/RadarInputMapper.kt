@@ -6,6 +6,8 @@ object RadarInputMapper : InputMapper {
     const val DATA_TAGS = "radar.data-tags"
     const val VECTORS = "radar.vectors"
     const val TRAILS = "radar.trails"
+    const val FOLLOW = "radar.follow"
+    const val CLEAR_SELECTION = "radar.clear-selection"
     const val SURFACE = "radar.surface"
 
     override fun map(event: InputEvent): InputMappingResult {
@@ -20,6 +22,11 @@ object RadarInputMapper : InputMapper {
                 ControlCommand.Radar.CycleVectorMode
             event.controlId == TRAILS && (action == InputAction.Tap || action == InputAction.Press) ->
                 ControlCommand.Radar.CycleTrailMode
+            event.controlId == FOLLOW && (action == InputAction.Tap || action == InputAction.Press) ->
+                ControlCommand.Radar.ToggleFollow
+            event.controlId == CLEAR_SELECTION && action == InputAction.Tap -> ControlCommand.Radar.ClearSelection
+            event.controlId == SURFACE && action is InputAction.SelectTrack ->
+                action.key?.let { ControlCommand.Radar.SelectTrack(it) } ?: ControlCommand.Radar.ClearSelection
             event.controlId == SURFACE && action is InputAction.MoveRadar -> ControlCommand.Radar.Transform(action.gesture)
             else -> return InputMappingResult.Unmapped
         }

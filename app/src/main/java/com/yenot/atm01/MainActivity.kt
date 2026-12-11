@@ -53,6 +53,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 
 open class MainActivity : ComponentActivity() {
     private val viewModel: MainScreenViewModel by viewModels {
@@ -80,6 +82,16 @@ open class MainActivity : ComponentActivity() {
                     .map { it.immersiveMode to it.keepScreenOn }
                     .distinctUntilChanged()
                     .collect { (immersive, keepOn) -> applyWindowSettings(immersive, keepOn) }
+            }
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                viewModel.state.map { it.radar.followEnabled }.distinctUntilChanged().collectLatest { following ->
+                    if (following) while (true) {
+                        delay(500)
+                        viewModel.updateFollowCenter()
+                    }
+                }
             }
         }
         setContent {

@@ -8,6 +8,8 @@ import com.yenot.atm01.core.domain.radar.RadarTrailMode
 import com.yenot.atm01.core.domain.settings.DistanceUnit
 import com.yenot.atm01.core.domain.tracking.AirspaceSnapshot
 import com.yenot.atm01.core.domain.tracking.TrackKey
+import com.yenot.atm01.core.domain.tracking.TrackState
+import com.yenot.atm01.core.model.Aircraft
 
 data class RadarUiState(
     val rangeMeters: Double = RadarRanges.DEFAULT_METERS,
@@ -17,7 +19,9 @@ data class RadarUiState(
     val navigation: RadarNavigation = RadarNavigation(),
     val dataTagMode: DataTagMode = DataTagMode.BASIC,
     val vectorMode: RadarVectorMode = RadarVectorMode.MINUTE_1,
-    val trailMode: RadarTrailMode = RadarTrailMode.MINUTES_5
+    val trailMode: RadarTrailMode = RadarTrailMode.MINUTES_5,
+    val followEnabled: Boolean = false,
+    val lastLostAircraft: Aircraft? = null
 ) {
     init {
         require(rangeMeters in RadarRanges.optionsMeters(distanceUnit))
@@ -29,6 +33,12 @@ data class RadarUiState(
     val canZoomOut: Boolean
         get() = RadarRanges.canZoomOut(rangeMeters, distanceUnit)
 
+    val selectedLost: Boolean
+        get() = airspace.targets[selectedTrackKey]?.state == TrackState.LOST || lastLostAircraft != null
+
+    val canFollow: Boolean
+        get() = airspace.targets[selectedTrackKey]?.let { it.state != TrackState.LOST && it.positionObservation?.position != null } == true
+
     val selectedAircraft
-        get() = airspace.targets[selectedTrackKey]?.aircraftForDisplay()
+        get() = airspace.targets[selectedTrackKey]?.aircraftForDisplay() ?: lastLostAircraft
 }

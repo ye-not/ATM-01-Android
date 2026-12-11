@@ -1,6 +1,7 @@
 package com.yenot.atm01.core.domain.control
 
 import com.yenot.atm01.core.domain.radar.RadarGesture
+import com.yenot.atm01.core.domain.tracking.TrackKey
 
 sealed interface ControlCommand {
 
@@ -33,6 +34,10 @@ sealed interface ControlCommand {
                 require(aircraftId.isNotBlank())
             }
         }
+
+        data class SelectTrack(val key: TrackKey) : Radar
+
+        data object ToggleFollow : Radar
 
         data object ClearSelection : Radar
     }

@@ -14,6 +14,9 @@ import com.yenot.atm01.core.domain.control.DefaultCommandDispatcher
 import com.yenot.atm01.core.domain.control.RadarRanges
 import com.yenot.atm01.core.domain.radar.UUEE_REFERENCE
 import com.yenot.atm01.core.domain.radar.transform
+import com.yenot.atm01.core.domain.radar.sampleRadarMotion
+import com.yenot.atm01.core.domain.tracking.TrackKey
+import com.yenot.atm01.core.domain.tracking.TrackState
 import com.yenot.atm01.core.domain.settings.InstrumentSettings
 import com.yenot.atm01.core.domain.settings.SettingsRepository
 import com.yenot.atm01.core.domain.tracking.AirspaceSnapshot
@@ -58,16 +61,7 @@ class MainScreenViewModel internal constructor(
     init {
         if (airspace != null) {
             viewModelScope.launch {
-                airspace.collect { snapshot ->
-                    radarStateMutex.withLock {
-                        val current = mutableState.value
-                        val selection = current.radar.selectedTrackKey?.takeIf { it in snapshot.targets }
-                        mutableState.value = current.copy(
-                            radar = current.radar.copy(airspace = snapshot, selectedTrackKey = selection),
-                            system = current.system.copy(sourceStatus = snapshot.status)
-                        )
-                    }
-                }
+                airspace.collect { updateAirspace(it) }
             }
         }
         if (settingsRepository != null) {
@@ -89,6 +83,56 @@ class MainScreenViewModel internal constructor(
 
     suspend fun dispatch(request: CommandRequest): CommandResult = dispatcher.dispatch(request)
 
+    internal suspend fun updateAirspace(snapshot: AirspaceSnapshot) = radarStateMutex.withLock {
+        val current = mutableState.value
+        mutableState.value = current.copy(
+            radar = current.radar.withAirspace(snapshot),
+            system = current.system.copy(sourceStatus = snapshot.status)
+        )
+    }
+
+    internal suspend fun updateFollowCenter() = radarStateMutex.withLock {
+        val current = mutableState.value
+        if (current.radar.followEnabled) mutableState.value = current.copy(radar = current.radar.centerOnSelection())
+    }
+
+    private fun RadarUiState.centerOnSelection(): RadarUiState {
+        val target = airspace.targets[selectedTrackKey] ?: return this
+        val point = sampleRadarMotion(target, motionTime?.invoke())?.displayed ?: return this
+        return copy(navigation = navigation.copy(center = point))
+    }
+
+    private fun RadarUiState.withAirspace(snapshot: AirspaceSnapshot): RadarUiState {
+        val updated = copy(airspace = snapshot)
+        if (airspace.status?.sourceId != snapshot.status?.sourceId) {
+            return (if (followEnabled) updated.recenter() else updated).copy(
+                selectedTrackKey = null, lastLostAircraft = null)
+        }
+        val oldKey = selectedTrackKey ?: return updated
+        val oldTrack = airspace.targets[oldKey]
+        val nextKey = oldKey.takeIf { key ->
+            snapshot.targets[key]?.let { oldTrack == null || it.trackedSince <= oldTrack.trackedSince } == true
+        } ?: snapshot.targets.entries.singleOrNull { (_, track) ->
+            oldTrack != null && track.promotedFrom[oldKey] == oldTrack.trackedSince
+        }?.key
+        val next = snapshot.targets[nextKey]
+        if (followEnabled && (next == null || next.state == TrackState.LOST)) {
+            return updated.recenter().copy(selectedTrackKey = nextKey,
+                lastLostAircraft = next?.aircraftForDisplay() ?: selectedAircraft)
+        }
+        return updated.copy(selectedTrackKey = nextKey,
+            lastLostAircraft = lastLostAircraft.takeIf { next == null || next.state == TrackState.LOST })
+    }
+
+    private fun RadarUiState.recenter(): RadarUiState =
+        copy(followEnabled = false, navigation = navigation.copy(center = navigation.reference))
+
+    private fun RadarUiState.select(key: TrackKey): RadarUiState {
+        val selected = copy(selectedTrackKey = key, lastLostAircraft = null)
+        return if (selected.canFollow) selected.copy(followEnabled = true).centerOnSelection()
+            else selected.copy(followEnabled = false)
+    }
+
     private suspend fun applyRadarSettings(settings: InstrumentSettings) = radarStateMutex.withLock {
         val current = mutableState.value
         val radar = current.radar
@@ -100,7 +144,7 @@ class MainScreenViewModel internal constructor(
         startupRangeResolved = true
         val reference = settings.observationCenter?.coordinates ?: UUEE_REFERENCE
         val navigation = radar.navigation.let {
-            if (reference == it.reference) it else it.copy(reference = reference, center = reference)
+            if (reference == it.reference) it else it.copy(reference = reference, center = if (radar.followEnabled) it.center else reference)
         }
         mutableState.value = current.copy(radar = radar.copy(
             rangeMeters = range,
@@ -166,9 +210,12 @@ class MainScreenViewModel internal constructor(
                     val gesture = command.gesture
                     val range = RadarRanges.change(radar.rangeMeters, gesture.zoomSteps, radar.distanceUnit)
                     if (gesture.zoomSteps != 0 && range == radar.rangeMeters) return@withLock CommandResult.Executed
+                    if (radar.followEnabled && gesture.zoomSteps != 0) {
+                        return@withLock applyCommandState(current, radar.copy(rangeMeters = range))
+                    }
                     val navigation = radar.navigation.transform(gesture, radar.rangeMeters, range)
                         ?: return@withLock CommandResult.Rejected("Invalid radar transform")
-                    radar.copy(rangeMeters = range, navigation = navigation)
+                    radar.copy(rangeMeters = range, navigation = navigation, followEnabled = false)
                 }
 
                 ControlCommand.Radar.CycleDataTagMode -> {
@@ -186,25 +233,41 @@ class MainScreenViewModel internal constructor(
                     radar.copy(trailMode = modes[(radar.trailMode.ordinal + 1) % modes.size])
                 }
 
-                ControlCommand.Radar.Recenter -> radar.copy(navigation = radar.navigation.copy(center = radar.navigation.reference))
+                ControlCommand.Radar.Recenter -> radar.recenter()
+
+                ControlCommand.Radar.ToggleFollow -> when {
+                    radar.followEnabled -> radar.copy(followEnabled = false)
+                    radar.canFollow -> radar.copy(followEnabled = true).centerOnSelection()
+                    else -> return@withLock CommandResult.Rejected("Selected aircraft cannot be followed")
+                }
+
+                is ControlCommand.Radar.SelectTrack -> {
+                    if (command.key !in radar.airspace.targets)
+                        return@withLock CommandResult.Rejected("Aircraft no longer available")
+                    radar.select(command.key)
+                }
 
                 is ControlCommand.Radar.SelectAircraft -> {
                     val track = radar.airspace.targets.entries.singleOrNull { (key, target) ->
                         val observation = target.latestObservation
                         observation.identity.id == command.aircraftId || key.value == command.aircraftId
                     } ?: return@withLock CommandResult.Rejected("Aircraft identifier is missing or ambiguous")
-                    radar.copy(selectedTrackKey = track.key)
+                    radar.select(track.key)
                 }
 
-                ControlCommand.Radar.ClearSelection -> radar.copy(selectedTrackKey = null)
+                ControlCommand.Radar.ClearSelection -> radar.copy(selectedTrackKey = null, followEnabled = false, lastLostAircraft = null)
                 else -> return@withLock CommandResult.Unsupported
             }
 
-            if (!startupRangeResolved && updatedRadar.rangeMeters != radar.rangeMeters) {
-                zoomChangedBeforeStartupRange = true
-            }
-            mutableState.value = current.copy(radar = updatedRadar)
-            CommandResult.Executed
+            applyCommandState(current, updatedRadar)
         }
+    }
+
+    private fun applyCommandState(current: MainScreenState, radar: RadarUiState): CommandResult {
+        if (!startupRangeResolved && radar.rangeMeters != current.radar.rangeMeters) {
+            zoomChangedBeforeStartupRange = true
+        }
+        mutableState.value = current.copy(radar = radar)
+        return CommandResult.Executed
     }
 }
