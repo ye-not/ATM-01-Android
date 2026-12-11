@@ -17,6 +17,8 @@ import com.yenot.atm01.core.domain.radar.AircraftSymbol
 import com.yenot.atm01.core.domain.radar.RadarVectorMode
 import com.yenot.atm01.core.domain.radar.RadarTrailMode
 import com.yenot.atm01.core.domain.radar.UUEE_REFERENCE
+import com.yenot.atm01.core.domain.replay.ReplayAircraftSource
+import com.yenot.atm01.core.domain.replay.ReplayRecording
 import com.yenot.atm01.core.domain.simulator.SimulatorConfig
 import com.yenot.atm01.core.domain.simulator.SimulatorScenario
 import com.yenot.atm01.core.domain.simulator.SyntheticAircraftSource
@@ -57,6 +59,12 @@ class RadarTestActivity : MainActivity() {
     override val testData = true
 
     override fun createMainScreenModel(): MainScreenViewModel {
+        if (scenario == "replay") {
+            val recording = assets.open("synthetic-demo.replay.tsv").bufferedReader(Charsets.UTF_8)
+                .use(ReplayRecording::read)
+            val source = ReplayAircraftSource(recording)
+            return createRadarModel(source, source.clock, moving = true, query = recording.query)
+        }
         val simulatorScenario = SimulatorScenario.entries.firstOrNull {
             scenario.equals("sim-${it.name.replace('_', '-')}", ignoreCase = true)
         }
@@ -72,7 +80,12 @@ class RadarTestActivity : MainActivity() {
         return createRadarModel(source, source.clock, source.moving)
     }
 
-    private fun createRadarModel(source: AircraftDataSource, clock: TrackingClock, moving: Boolean): MainScreenViewModel {
+    private fun createRadarModel(
+        source: AircraftDataSource,
+        clock: TrackingClock,
+        moving: Boolean,
+        query: AircraftQuery = AircraftQuery(UUEE_REFERENCE.latitudeDegrees, UUEE_REFERENCE.longitudeDegrees, 160_000.0)
+    ): MainScreenViewModel {
         val tracker = AircraftTracker(source.info.id, TrackingPolicy(seconds(10), seconds(20), seconds(if (scenario == "trails-events") 180 else 40), 1000), clock)
         val model = MainScreenViewModel(
             MainScreenState(system = SystemUiState(sourceName = source.info.displayName)),
@@ -80,14 +93,16 @@ class RadarTestActivity : MainActivity() {
             tracker.snapshots,
             (tracker::motionTime).takeIf { moving }
         )
-        val query = AircraftQuery(UUEE_REFERENCE.latitudeDegrees, UUEE_REFERENCE.longitudeDegrees, 160_000.0)
         val ticks = flow {
             while (moving) {
                 delay(250)
                 emit(Unit)
             }
         }
-        model.viewModelScope.launch { tracker.collect(source, query, ticks) }
+        model.viewModelScope.launch {
+            tracker.collect(source, query, ticks)
+            if (source.info.type == DataSourceType.REPLAY) tracker.advanceTime()
+        }
         return model
     }
     private fun scenarioSettings(): SettingsRepository {
