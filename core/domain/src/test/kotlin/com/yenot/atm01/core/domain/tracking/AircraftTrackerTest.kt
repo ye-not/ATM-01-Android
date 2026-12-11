@@ -374,6 +374,136 @@ class AircraftTrackerTest {
     }
 
     @Test
+    fun newerCanonicalClearSurvivesUnknownCodeAndDelayedLink() = runTest {
+        send(aircraft("local").copy(squawk = "7700"))
+        val localEvent = current.emergencies.getValue(local("local"))
+        clock.moveTo(2)
+        send(aircraft("canonical", "aabbcc", 2).copy(squawk = "1200"))
+        clock.moveTo(3)
+        send(aircraft("canonical", "aabbcc", 3))
+        clock.moveTo(4)
+        val delayedLink = aircraft("local", "aabbcc", 1).copy(squawk = "7700")
+        send(delayedLink, delayedLink)
+        assertEquals(setOf(icao("aabbcc")), current.targets.keys)
+        assertTrue(current.emergencies.isEmpty())
+        val closed = current.recentEvents.single()
+        assertEquals(localEvent.id, closed.id)
+        assertEquals(icao("aabbcc"), closed.trackKey)
+        assertEquals(AviationEventState.CLEARED, closed.state)
+        send(delayedLink)
+        assertTrue(current.emergencies.isEmpty())
+        assertEquals(listOf(closed), current.recentEvents)
+    }
+
+    @Test
+    fun newerLocalEmergencySurvivesOlderCanonicalNormalCode() = runTest {
+        send(aircraft("canonical", "aabbcc").copy(squawk = "1200"))
+        clock.moveTo(2)
+        send(aircraft("local", positionTime = 2).copy(squawk = "7700"))
+        val id = current.emergencies.getValue(local("local")).id
+        clock.moveTo(3)
+        send(aircraft("local", "aabbcc", 1))
+        assertEquals(id, current.emergencies.getValue(icao("aabbcc")).id)
+        assertTrue(current.recentEvents.isEmpty())
+    }
+
+    @Test
+    fun canonicalUnknownCodeKeepsTheLocalEmergencyAndRefreshesItsPosition() = runTest {
+        send(aircraft("local").copy(squawk = "7700"))
+        val before = current.emergencies.getValue(local("local"))
+        clock.moveTo(2)
+        val canonical = aircraft("canonical", "aabbcc", 2)
+        send(canonical)
+        clock.moveTo(3)
+        send(aircraft("local", "aabbcc", 1))
+        val after = current.emergencies.getValue(icao("aabbcc"))
+        assertEquals(before.id, after.id)
+        assertEquals(before.lastObservedAt, after.lastObservedAt)
+        assertEquals(canonical.position?.coordinates, after.lastPosition)
+        assertTrue(current.recentEvents.isEmpty())
+    }
+
+    @Test
+    fun matchingEmergencyCodesOnBothTracksCoalesceWithoutADuplicateEvent() = runTest {
+        send(aircraft("local").copy(squawk = "7700"))
+        clock.moveTo(2)
+        send(aircraft("canonical", "aabbcc", 2).copy(squawk = "7700"))
+        val canonical = current.emergencies.getValue(icao("aabbcc"))
+        clock.moveTo(3)
+        send(aircraft("local", "aabbcc", 1).copy(squawk = "7700"))
+        val merged = current.emergencies.values.single()
+        assertEquals(canonical.id, merged.id)
+        assertEquals(UTC, merged.firstObservedAt)
+        assertEquals(UTC.plusSeconds(2), merged.lastObservedAt)
+        assertTrue(current.recentEvents.isEmpty())
+    }
+
+    @Test
+    fun conflictingEmergencyCodesOnBothTracksUseTheNewerConfirmation() = runTest {
+        send(aircraft("canonical", "aabbcc").copy(squawk = "7600"))
+        val originalId = current.emergencies.getValue(icao("aabbcc")).id
+        clock.moveTo(2)
+        send(aircraft("local", positionTime = 2).copy(squawk = "7700"))
+        val latestId = current.emergencies.getValue(local("local")).id
+        clock.moveTo(3)
+        send(aircraft("local", "aabbcc", 1).copy(squawk = "7600"))
+        assertEquals(latestId, current.emergencies.values.single().id)
+        val previous = current.recentEvents.single()
+        assertEquals(originalId, previous.id)
+        assertEquals(AviationEventState.CHANGED, previous.state)
+    }
+
+    @Test
+    fun delayedMergeDoesNotDuplicateAnArchivedEpisodeWithDifferentConfirmationTimes() = runTest {
+        send(aircraft("local").copy(squawk = "7700"))
+        clock.moveTo(1)
+        send(aircraft("canonical", "aabbcc", 1).copy(squawk = "7700"))
+        clock.moveTo(2)
+        send(aircraft("canonical", "aabbcc", 2).copy(squawk = "1200"))
+        val closed = current.recentEvents.single()
+        clock.moveTo(3)
+        send(aircraft("local", "aabbcc", 1))
+        assertTrue(current.emergencies.isEmpty())
+        assertEquals(listOf(closed), current.recentEvents)
+    }
+
+    @Test
+    fun delayedMergeKeepsTwoEpisodesSeparatedByAClear() = runTest {
+        send(aircraft("canonical", "aabbcc").copy(squawk = "7700"))
+        clock.moveTo(1)
+        send(aircraft("canonical", "aabbcc", 1).copy(squawk = "1200"))
+        val first = current.recentEvents.single()
+        clock.moveTo(2)
+        send(aircraft("local", positionTime = 2).copy(squawk = "7700"))
+        val secondId = current.emergencies.getValue(local("local")).id
+        clock.moveTo(3)
+        send(aircraft("canonical", "aabbcc", 3).copy(squawk = "1200"))
+        clock.moveTo(4)
+        send(aircraft("local", "aabbcc", 2))
+        assertTrue(current.emergencies.isEmpty())
+        assertEquals(first, current.recentEvents.first())
+        assertEquals(listOf(first.id, secondId), current.recentEvents.map { it.id })
+        assertTrue(current.recentEvents.all { it.state == AviationEventState.CLEARED })
+    }
+
+    @Test
+    fun delayedMergeDoesNotBackdateAReopenedEmergencyAcrossAClear() = runTest {
+        send(aircraft("local").copy(squawk = "7700"), aircraft("canonical", "aabbcc").copy(squawk = "7700"))
+        clock.moveTo(2)
+        send(aircraft("canonical", "aabbcc", 2).copy(squawk = "1200"))
+        val closed = current.recentEvents.single()
+        clock.moveTo(3)
+        send(aircraft("canonical", "aabbcc", 3).copy(squawk = "7700"))
+        val reopened = current.emergencies.getValue(icao("aabbcc"))
+        clock.moveTo(4)
+        send(aircraft("local", "aabbcc", 1))
+        val currentEvent = current.emergencies.values.single()
+        assertEquals(reopened.id, currentEvent.id)
+        assertEquals(UTC.plusSeconds(3), currentEvent.firstObservedAt)
+        assertEquals(listOf(closed), current.recentEvents)
+    }
+
+    @Test
     fun closedEmergencyMemoryIsBounded() = runTest {
         repeat(260) { index ->
             val start = index * 2L
