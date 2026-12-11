@@ -37,6 +37,7 @@ class AircraftTracker(
     private val origin = clock.now()
     private var elapsed = origin.elapsed
     private val tracks = LinkedHashMap<TrackKey, TrackedAircraft>()
+    private val history = TrackHistory(policy.maxTrailPointsPerTrack)
     // Recent expirations prevent undated repeats from being reinserted indefinitely.
     private val retired = LinkedHashSet<TrackKey>()
     private val state = MutableStateFlow(AirspaceSnapshot(status = DataSourceStatus(sourceId)))
@@ -75,7 +76,8 @@ class AircraftTracker(
                 is DataSourceEvent.Failure -> if (event.sourceId == sourceId) {
                     val previous = state.value
                     val status = checkNotNull(previous.status)
-                    expire(now())
+                    val now = now()
+                    expire(now)
                     val error = event.error
                     val updated = if (status.lastError == error ||
                         status.lastAttemptAt?.isAfter(error.occurredAt) == true
@@ -86,7 +88,7 @@ class AircraftTracker(
                         consecutiveFailures = (status.consecutiveFailures.toLong() + 1).coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
                         lastResponseTimeMillis = null
                     )
-                    publish(updated, previous.lastSuccessfulQuery, previous.reportedCount)
+                    publish(updated, previous.lastSuccessfulQuery, previous.reportedCount, now)
                 }
             }
         }
@@ -94,9 +96,10 @@ class AircraftTracker(
 
     suspend fun advanceTime() = withContext(worker) {
         mutex.withLock {
-            expire(now())
+            val now = now()
+            expire(now)
             val previous = state.value
-            publish(checkNotNull(previous.status), previous.lastSuccessfulQuery, previous.reportedCount)
+            publish(checkNotNull(previous.status), previous.lastSuccessfulQuery, previous.reportedCount, now)
         }
     }
 
@@ -131,7 +134,10 @@ class AircraftTracker(
             val identity = observation.identity
             val known = aliases[identity.id].orEmpty()
             val localKey = TrackKey(sourceId, TrackKeyKind.SOURCE_LOCAL, identity.id)
-            if (known.size > 1 && tracks.remove(localKey) != null) retire(localKey)
+            if (known.size > 1 && tracks.remove(localKey) != null) {
+                history.remove(localKey)
+                retire(localKey)
+            }
             val icao = identity.icao24?.lowercase() ?: known.singleOrNull()
             if (icao == null && known.size > 1) continue
             val key = icao?.let { TrackKey(sourceId, TrackKeyKind.ICAO24, it) } ?: localKey
@@ -146,7 +152,7 @@ class AircraftTracker(
             status.lastAttemptAt?.isAfter(snapshot.receivedAt) == true
         ) {
             // A malformed or superseded batch supplies no new count or source health.
-            publish(status, old.lastSuccessfulQuery, old.reportedCount)
+            publish(status, old.lastSuccessfulQuery, old.reportedCount, now)
             return
         }
         publish(status.copy(
@@ -156,12 +162,15 @@ class AircraftTracker(
             lastError = null,
             consecutiveFailures = 0,
             lastResponseTimeMillis = null
-        ), snapshot.query, reported.size.takeUnless { snapshot.aircraft.isNotEmpty() && it == 0 })
+        ), snapshot.query, reported.size.takeUnless { snapshot.aircraft.isNotEmpty() && it == 0 }, now)
     }
 
     private fun promote(local: TrackKey, canonical: TrackKey) {
         val existing = tracks.remove(local)
-        if (existing != null) tracks.merge(canonical, existing, ::mergeTracks)
+        if (existing != null) {
+            tracks.merge(canonical, existing, ::mergeTracks)
+            history.promote(local, canonical)
+        }
         if (retired.remove(local) && canonical !in tracks) retire(canonical)
     }
 
@@ -184,12 +193,18 @@ class AircraftTracker(
             retired.remove(key)
             tracks[key] = TrackedAircraft(observation, position, evidence, now,
                 if (fresh) TrackState.CURRENT else TrackState.STALE)
+            history.append(key, position?.position)
             return
         }
         if (old.state == TrackState.LOST && !fresh) return
         val next = mergeTracks(old, TrackedAircraft(observation, position, evidence, old.trackedSince, old.state))
         val updated = next.copy(state = classify(next, now))
-        if (updated != old) tracks[key] = updated
+        if (updated != old) {
+            tracks[key] = updated
+            if (updated.positionObservation !== old.positionObservation) {
+                history.append(key, updated.positionObservation?.position)
+            }
+        }
     }
 
     private fun mergeTracks(old: TrackedAircraft, candidate: TrackedAircraft): TrackedAircraft {
@@ -240,6 +255,7 @@ class AircraftTracker(
     }
 
     private fun expire(now: Instant) {
+        val cutoff = now.minus(TrackHistorySnapshot.WINDOW)
         val iterator = tracks.iterator()
         while (iterator.hasNext()) {
             val entry = iterator.next()
@@ -249,8 +265,10 @@ class AircraftTracker(
                 if (entry.key.kind == TrackKeyKind.ICAO24) {
                     retire(TrackKey(sourceId, TrackKeyKind.SOURCE_LOCAL, track.latestObservation.identity.id))
                 }
+                history.remove(entry.key)
                 iterator.remove()
             } else {
+                history.prune(entry.key, cutoff)
                 val lifecycle = classify(track, now)
                 if (lifecycle != track.state) entry.setValue(track.copy(state = lifecycle))
             }
@@ -261,10 +279,11 @@ class AircraftTracker(
         if (retired.add(key) && retired.size > policy.maxTargets) retired.remove(retired.first())
     }
 
-    private fun publish(status: DataSourceStatus, query: AircraftQuery?, reportedCount: Int?) {
+    private fun publish(status: DataSourceStatus, query: AircraftQuery?, reportedCount: Int?, now: Instant) {
         val previous = state.value
-        if (status != previous.status || query != previous.lastSuccessfulQuery ||
+        val trails = history.snapshot(now)
+        if (trails !== previous.history || status != previous.status || query != previous.lastSuccessfulQuery ||
             reportedCount != previous.reportedCount || tracks != previous.targets
-        ) state.value = AirspaceSnapshot(status, query, reportedCount, tracks)
+        ) state.value = AirspaceSnapshot(status, query, reportedCount, tracks, trails)
     }
 }

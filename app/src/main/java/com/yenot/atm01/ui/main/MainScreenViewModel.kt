@@ -1,6 +1,7 @@
 package com.yenot.atm01.ui.main
 
 import com.yenot.atm01.core.domain.radar.RadarVectorMode
+import com.yenot.atm01.core.domain.radar.RadarTrailMode
 import com.yenot.atm01.core.domain.tracking.TrackingPredictionTime
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -178,6 +179,11 @@ class MainScreenViewModel internal constructor(
                 ControlCommand.Radar.CycleVectorMode -> {
                     val modes = RadarVectorMode.entries
                     radar.copy(vectorMode = modes[(radar.vectorMode.ordinal + 1) % modes.size])
+                }
+
+                ControlCommand.Radar.CycleTrailMode -> {
+                    val modes = RadarTrailMode.entries
+                    radar.copy(trailMode = modes[(radar.trailMode.ordinal + 1) % modes.size])
                 }
 
                 ControlCommand.Radar.Recenter -> radar.copy(navigation = radar.navigation.copy(center = radar.navigation.reference))

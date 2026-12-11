@@ -22,6 +22,8 @@ sealed interface ControlCommand {
 
         data object CycleVectorMode : Radar
 
+        data object CycleTrailMode : Radar
+
         data class Transform(val gesture: RadarGesture) : Radar
 
         data class SelectAircraft(

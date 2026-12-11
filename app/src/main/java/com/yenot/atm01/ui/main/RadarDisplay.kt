@@ -51,6 +51,7 @@ import com.yenot.atm01.core.domain.control.ControlCommand.DataTagMode
 import com.yenot.atm01.core.domain.control.InputAction
 import com.yenot.atm01.core.domain.control.RadarInputMapper
 import com.yenot.atm01.core.domain.radar.RadarVectorMode
+import com.yenot.atm01.core.domain.radar.RadarTrailMode
 import com.yenot.atm01.core.domain.radar.RadarViewport
 import com.yenot.atm01.core.domain.radar.RadarGeometry
 import com.yenot.atm01.core.domain.radar.PreparedRadarTargets
@@ -141,6 +142,12 @@ fun RadarDisplay(
                     description = "Aircraft vectors: ${state.vectorMode.label}",
                     enabled = onRadarInput != null,
                     onClick = { onRadarInput?.invoke(RadarInputMapper.VECTORS, InputAction.Tap) }
+                )
+                RadarZoomButton(
+                    symbol = "TRAIL ${state.trailMode.label}",
+                    description = "Aircraft trails: ${state.trailMode.label}",
+                    enabled = onRadarInput != null,
+                    onClick = { onRadarInput?.invoke(RadarInputMapper.TRAILS, InputAction.Tap) }
                 )
             }
         }
@@ -273,6 +280,9 @@ private fun RadarScope(
             ranges.forEachIndexed { index, range ->
                 val ring = radius * (index + 1) / RING_COUNT
                 RadarLabel(range, ring * 0.8660254, -ring * 0.5)
+            }
+            if (state.trailMode != RadarTrailMode.OFF) {
+                RadarTrails(geometry, airspace.history, published?.airspace?.history, state.trailMode, motionTime, Modifier.matchParentSize(), testData)
             }
             if (vectorsVisible && marks.any { it.vectorEnd != null }) {
                 RadarVectors(marks, Modifier.matchParentSize().testTag("aircraftVectors"))

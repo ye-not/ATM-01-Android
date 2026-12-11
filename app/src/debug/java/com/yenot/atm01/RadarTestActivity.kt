@@ -15,6 +15,7 @@ import com.yenot.atm01.core.domain.geo.PlanePoint
 import com.yenot.atm01.core.domain.geo.SphericalGeodesy
 import com.yenot.atm01.core.domain.radar.AircraftSymbol
 import com.yenot.atm01.core.domain.radar.RadarVectorMode
+import com.yenot.atm01.core.domain.radar.RadarTrailMode
 import com.yenot.atm01.core.domain.radar.UUEE_REFERENCE
 import com.yenot.atm01.core.domain.tracking.AircraftTracker
 import com.yenot.atm01.core.domain.tracking.TrackKey
@@ -51,12 +52,14 @@ class RadarTestActivity : MainActivity() {
 
     override fun createMainScreenModel(): MainScreenViewModel {
         val source = SyntheticRadarSource(scenario)
-        val tracker = AircraftTracker(TEST_SOURCE, TrackingPolicy(seconds(10), seconds(20), seconds(40), 1000), source.clock)
+        val tracker = AircraftTracker(TEST_SOURCE, TrackingPolicy(seconds(10), seconds(20), seconds(if (scenario == "trails-events") 180 else 40), 1000), source.clock)
         val model = MainScreenViewModel(
             MainScreenState(
                 radar = RadarUiState(
                     dataTagMode = DataTagMode.entries.firstOrNull { it.name == intent.getStringExtra("tagMode") }
                         ?: DataTagMode.BASIC,
+                    trailMode = RadarTrailMode.entries.firstOrNull { it.name == intent.getStringExtra("trailMode") }
+                        ?: RadarTrailMode.MINUTES_5,
                     vectorMode = RadarVectorMode.entries.firstOrNull { it.name == intent.getStringExtra("vectorMode") }
                         ?: RadarVectorMode.MINUTE_1
                 ),
@@ -96,6 +99,40 @@ internal class SyntheticRadarSource(private val scenario: String) : AircraftData
     private val projection = AzimuthalEquidistantProjection(UUEE_REFERENCE)
 
     override fun observeAircraft(query: AircraftQuery) = flow {
+        if (scenario == "trails" || scenario.startsWith("trails-")) {
+            val count = scenario.removePrefix("trails-").removeSuffix("-stress").toIntOrNull()
+            val interval = if (scenario.endsWith("-stress")) 1L else 5L
+            val tracks = if (count != null) grid(count) else listOf(
+                aircraft(0, AircraftSymbol.AIRPLANE, 0.32, 0.32, 0),
+                aircraft(1, AircraftSymbol.GLIDER, 0.42, -0.3, 0),
+                aircraft(2, AircraftSymbol.HELICOPTER, -0.6, 0.0, 0)
+            )
+            for (time in 0L..900L step interval) {
+                elapsed = time
+                val remaining = (900 - time) / 30.0
+                val records = tracks.mapIndexedNotNull { index, aircraft ->
+                    if (scenario == "trails-events" &&
+                        ((index == 0 && time in 700L..770L) || (index == 1 && time > 870) || (index == 2 && time > 885)))
+                        return@mapIndexedNotNull null
+                    val base = checkNotNull(aircraft.position)
+                    val bearing = if (count != null) (index * 47.0) % 360 else if (index == 1) 225.0 else 255.0
+                    val distance = when {
+                        count != null -> remaining * 950.0
+                        index == 2 -> 0.0
+                        index == 1 && time < 450 -> remaining * 1800.0
+                        else -> remaining * 2300.0
+                    }
+                    val fix = if (count == null && index == 0 && time < 450) {
+                        val turn = SphericalGeodesy.direct(base.coordinates, bearing, 15 * 2300.0).destination
+                        SphericalGeodesy.direct(turn, 315.0, (450 - time) / 30.0 * 2300.0).destination
+                    } else SphericalGeodesy.direct(base.coordinates, bearing, distance).destination
+                    aircraft.at(elapsed).copy(position = base.copy(latitude = fix.latitudeDegrees,
+                        longitude = fix.longitudeDegrees, updatedAt = start.plusSeconds(elapsed)))
+                }
+                emit(DataSourceEvent.Snapshot(snapshot(query, records)))
+            }
+            return@flow
+        }
         if (moving) {
             val count = scenario.removePrefix("motion-").toIntOrNull()
             var movingRecords = if (count != null) grid(count) else listOf(

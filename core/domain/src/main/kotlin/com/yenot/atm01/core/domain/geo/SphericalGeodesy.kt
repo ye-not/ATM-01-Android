@@ -9,7 +9,7 @@ import net.sf.geographiclib.Pair
 
 /** Mean Earth sphere used by Radar Core. */
 object SphericalGeodesy : Geodesy {
-    private const val RADIUS_METERS = 6_371_008.8
+    internal const val RADIUS_METERS = 6_371_008.8
     internal const val ANTIPODAL_DISTANCE_METERS = PI * RADIUS_METERS
     private val sphere = Geodesic(RADIUS_METERS, 0.0)
 

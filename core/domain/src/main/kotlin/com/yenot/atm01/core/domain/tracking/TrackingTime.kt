@@ -8,11 +8,13 @@ data class TrackingPolicy(
     val lostAfter: Duration,
     val retainFor: Duration,
     val maxTargets: Int,
-    val extrapolateFor: Duration = freshFor
+    val extrapolateFor: Duration = freshFor,
+    val maxTrailPointsPerTrack: Int = 256
 ) {
     init {
         require(freshFor > Duration.ZERO && lostAfter > freshFor && retainFor > lostAfter)
         require(maxTargets > 0)
+        require(maxTrailPointsPerTrack in 2..256)
         require(extrapolateFor >= Duration.ZERO && extrapolateFor <= freshFor)
     }
 }

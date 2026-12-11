@@ -31,7 +31,8 @@ class AirspaceSnapshot(
     val status: DataSourceStatus? = null,
     val lastSuccessfulQuery: AircraftQuery? = null,
     val reportedCount: Int? = null,
-    targets: Map<TrackKey, TrackedAircraft> = emptyMap()
+    targets: Map<TrackKey, TrackedAircraft> = emptyMap(),
+    val history: TrackHistorySnapshot = TrackHistorySnapshot.EMPTY
 ) {
     val targets: Map<TrackKey, TrackedAircraft> = Collections.unmodifiableMap(LinkedHashMap(targets))
 
