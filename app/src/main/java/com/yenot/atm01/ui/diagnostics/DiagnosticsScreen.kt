@@ -29,6 +29,9 @@ import com.yenot.atm01.data.diagnostics.DeviceDiagnostics
 import com.yenot.atm01.data.diagnostics.NetworkDiagnostics
 import com.yenot.atm01.ui.main.ConnectionState
 import com.yenot.atm01.ui.main.SystemUiState
+import com.yenot.atm01.ui.sources.SourceAction
+import com.yenot.atm01.ui.sources.SourceControls
+import com.yenot.atm01.ui.sources.SourceControlsState
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -45,7 +48,9 @@ internal fun DiagnosticsScreen(
     system: SystemUiState,
     readDevice: () -> DeviceDiagnostics,
     onBack: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    sourceControls: SourceControlsState? = null,
+    onSourceAction: (SourceAction) -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -106,6 +111,7 @@ internal fun DiagnosticsScreen(
                 Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(AtmDimensions.SpaceMd)
             ) {
+                if (sourceControls != null) SourceControls(sourceControls, onSourceAction)
                 for (row in groups.chunked(columns)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(AtmDimensions.SpaceMd)) {
                         for ((title, values) in row) {

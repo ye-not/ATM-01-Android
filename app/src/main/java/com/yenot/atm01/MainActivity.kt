@@ -48,6 +48,7 @@ import com.yenot.atm01.ui.main.MainScreen
 import com.yenot.atm01.ui.main.MainScreenViewModel
 import com.yenot.atm01.ui.main.withNetwork
 import com.yenot.atm01.ui.diagnostics.DiagnosticsScreen
+import com.yenot.atm01.core.domain.replay.ReplayRecording
 import com.yenot.atm01.ui.settings.SettingsScreen
 import java.time.Instant
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -55,6 +56,8 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.collectLatest
 
 open class MainActivity : ComponentActivity() {
@@ -64,8 +67,16 @@ open class MainActivity : ComponentActivity() {
         }
     }
 
-    protected open fun createMainScreenModel() =
-        MainScreenViewModel(MainScreenState(), DataStoreSettingsRepository(applicationContext))
+    protected open fun createMainScreenModel(): MainScreenViewModel {
+        val recordings = applicationContext.assets
+        return MainScreenViewModel(MainScreenState(), DataStoreSettingsRepository(applicationContext),
+            readRecording = { entry ->
+                withContext(Dispatchers.IO) {
+                    recordings.open(entry.asset).bufferedReader(Charsets.UTF_8).use(ReplayRecording::read)
+                }
+            }
+        )
+    }
 
     protected open val testData: Boolean get() = false
 
@@ -119,6 +130,7 @@ open class MainActivity : ComponentActivity() {
                             viewModel::applySettings, viewModel::closeSettings, contentModifier
                         )
                     } else if (diagnosticsOpen) {
+                        val sourceControls by viewModel.sourceControls.collectAsStateWithLifecycle()
                         DiagnosticsScreen(
                             versionName = packageInfo.versionName,
                             versionCode = PackageInfoCompat.getLongVersionCode(packageInfo),
@@ -127,7 +139,9 @@ open class MainActivity : ComponentActivity() {
                             system = state.system,
                             readDevice = readDevice,
                             onBack = { diagnosticsOpen = false },
-                            modifier = contentModifier
+                            modifier = contentModifier,
+                            sourceControls = sourceControls.takeIf { viewModel.sourceControlsAvailable },
+                            onSourceAction = viewModel::controlSource
                         )
                     } else if (settings != null) {
                         MainScreen(
@@ -139,7 +153,7 @@ open class MainActivity : ComponentActivity() {
                             onSettings = viewModel::openSettings,
                             onDiagnostics = { diagnosticsOpen = true },
                             testData = testData,
-                            motionTime = viewModel.motionTime
+                            motionTime = state.sourceMotionTime ?: viewModel.motionTime
                         )
                     }
                 }

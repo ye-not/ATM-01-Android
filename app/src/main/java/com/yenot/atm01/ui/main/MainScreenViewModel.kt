@@ -22,6 +22,11 @@ import com.yenot.atm01.core.domain.settings.InstrumentSettings
 import com.yenot.atm01.core.domain.settings.RadarPreferences
 import com.yenot.atm01.core.domain.settings.SettingsRepository
 import com.yenot.atm01.core.domain.tracking.AirspaceSnapshot
+import com.yenot.atm01.core.domain.replay.ReplayRecording
+import com.yenot.atm01.ui.sources.BuiltInRecording
+import com.yenot.atm01.ui.sources.InstrumentSources
+import com.yenot.atm01.ui.sources.SourceAction
+import com.yenot.atm01.ui.sources.SourceControlsState
 import com.yenot.atm01.ui.settings.SettingsDraft
 import com.yenot.atm01.ui.settings.SettingsEditorState
 import com.yenot.atm01.ui.diagnostics.SettingsReadHealth
@@ -37,7 +42,8 @@ class MainScreenViewModel internal constructor(
     initialState: MainScreenState,
     private val settingsRepository: SettingsRepository? = null,
     airspace: StateFlow<AirspaceSnapshot>? = null,
-    val motionTime: (() -> TrackingPredictionTime)? = null
+    val motionTime: (() -> TrackingPredictionTime)? = null,
+    readRecording: (suspend (BuiltInRecording) -> ReplayRecording)? = null
 ) : ViewModel() {
 
     constructor() : this(MainScreenState())
@@ -57,6 +63,25 @@ class MainScreenViewModel internal constructor(
 
     private val dispatcher: CommandDispatcher = DefaultCommandDispatcher(listOf(RadarCommandHandler()))
     private val radarStateMutex = Mutex()
+    private val sources = readRecording?.let { loader ->
+        InstrumentSources(viewModelScope, loader, { state.value.radar.navigation.reference }) { frame ->
+            radarStateMutex.withLock {
+                val current = mutableState.value
+                val radar = current.radar.withAirspace(frame.airspace)
+                mutableState.value = current.copy(
+                    radar = if (frame.clearSelection) {
+                        (if (radar.followEnabled) radar.recenter() else radar)
+                            .copy(selectedTrackKey = null, lastLostAircraft = null)
+                    } else radar,
+                    system = current.system.copy(sourceName = frame.sourceName, sourceStatus = frame.airspace.status),
+                    sourceMotionTime = frame.clock
+                )
+            }
+        }
+    }
+    internal val sourceControls: StateFlow<SourceControlsState> = sources?.controls
+        ?: MutableStateFlow(SourceControlsState())
+    internal val sourceControlsAvailable = sources != null
     private var startupRangeResolved = false
     private var zoomChangedBeforeStartupRange = false
 
@@ -85,6 +110,11 @@ class MainScreenViewModel internal constructor(
 
     suspend fun dispatch(request: CommandRequest): CommandResult = dispatcher.dispatch(request)
 
+    internal fun controlSource(action: SourceAction) {
+        val controller = sources ?: return
+        viewModelScope.launch { controller.execute(action) }
+    }
+
     internal suspend fun updateAirspace(snapshot: AirspaceSnapshot) = radarStateMutex.withLock {
         val current = mutableState.value
         mutableState.value = current.copy(
@@ -100,7 +130,8 @@ class MainScreenViewModel internal constructor(
 
     private fun RadarUiState.centerOnSelection(): RadarUiState {
         val target = airspace.targets[selectedTrackKey] ?: return this
-        val point = sampleRadarMotion(target, motionTime?.invoke())?.displayed ?: return this
+        val clock = mutableState.value.sourceMotionTime ?: motionTime
+        val point = sampleRadarMotion(target, clock?.invoke())?.displayed ?: return this
         return copy(navigation = navigation.copy(center = point))
     }
 

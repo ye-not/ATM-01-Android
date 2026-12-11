@@ -1,0 +1,231 @@
+package com.yenot.atm01.ui.sources
+
+import com.yenot.atm01.core.domain.datasource.AircraftQuery
+import com.yenot.atm01.core.domain.datasource.DataSourceType
+import com.yenot.atm01.core.domain.replay.ReplayRecording
+import com.yenot.atm01.core.domain.replay.ReplaySession
+import com.yenot.atm01.core.domain.replay.ReplayState
+import com.yenot.atm01.core.domain.simulator.SimulatorConfig
+import com.yenot.atm01.core.domain.simulator.SimulatorScenario
+import com.yenot.atm01.core.domain.simulator.SyntheticAircraftSource
+import com.yenot.atm01.core.domain.tracking.AircraftTracker
+import com.yenot.atm01.core.domain.tracking.AirspaceSnapshot
+import com.yenot.atm01.core.domain.tracking.TrackingPolicy
+import com.yenot.atm01.core.domain.tracking.TrackingPredictionTime
+import com.yenot.atm01.core.model.GeoPoint
+import java.io.IOException
+import java.time.Duration
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+internal enum class BuiltInRecording(val asset: String, val label: String) {
+    SYNTHETIC_DEMO("synthetic-demo.replay.tsv", "Synthetic demo · 3 aircraft")
+}
+
+internal sealed interface SourceAction {
+    data class StartSimulator(val scenario: SimulatorScenario, val count: Int) : SourceAction
+    data class StartReplay(val recording: BuiltInRecording) : SourceAction
+    data class Speed(val multiplier: Double) : SourceAction
+    data class Seek(val offsetMillis: Long) : SourceAction
+    data object Stop : SourceAction
+    data object Pause : SourceAction
+    data object Resume : SourceAction
+    data object Reset : SourceAction
+}
+
+internal data class SourceControlsState(
+    val type: DataSourceType? = null,
+    val playback: ReplayState = ReplayState.STOPPED,
+    val speed: Double = 1.0,
+    val scenario: SimulatorScenario = SimulatorScenario.NORMAL,
+    val targetCount: Int = 6,
+    val positionMillis: Long = 0,
+    val durationMillis: Long? = null,
+    val error: String? = null
+)
+
+internal data class InstrumentFrame(
+    val airspace: AirspaceSnapshot = AirspaceSnapshot.NO_SOURCE,
+    val sourceName: String? = null,
+    val clock: (() -> TrackingPredictionTime)? = null,
+    val clearSelection: Boolean = false
+)
+
+/** Owns the sole instrument subscription. The provided scope is tied to the instrument ViewModel. */
+internal class InstrumentSources(
+    private val scope: CoroutineScope,
+    private val readRecording: suspend (BuiltInRecording) -> ReplayRecording,
+    private val reference: () -> GeoPoint,
+    private val showFrame: suspend (InstrumentFrame) -> Unit
+) {
+    private val policy = TrackingPolicy(Duration.ofSeconds(10), Duration.ofSeconds(20), Duration.ofSeconds(40), 1000)
+    private val commands = Mutex()
+    private val state = MutableStateFlow(SourceControlsState())
+    val controls = state.asStateFlow()
+
+    private var simulator: Simulator? = null
+    private var replay: ReplaySession? = null
+    private var observer: Job? = null
+
+    suspend fun execute(action: SourceAction) = commands.withLock {
+        when (action) {
+            is SourceAction.StartSimulator -> {
+                stop()
+                state.value = state.value.copy(scenario = action.scenario, targetCount = action.count)
+                val config = SimulatorConfig(
+                    scenario = action.scenario, scenarioTargetCount = action.count, initialSpeed = state.value.speed
+                )
+                val center = reference()
+                val query = AircraftQuery(center.latitudeDegrees, center.longitudeDegrees, 160_000.0)
+                startSimulator(SyntheticAircraftSource(config), query)
+            }
+            is SourceAction.StartReplay -> {
+                val recording = try {
+                    readRecording(action.recording)
+                } catch (_: IOException) {
+                    state.value = state.value.copy(error = "Could not read the built-in recording.")
+                    return@withLock
+                } catch (_: IllegalArgumentException) {
+                    state.value = state.value.copy(error = "The built-in recording is invalid.")
+                    return@withLock
+                }
+                stop()
+                val session = ReplaySession(recording, policy, scope)
+                session.setSpeed(state.value.speed)
+                replay = session
+                state.value = state.value.copy(type = DataSourceType.REPLAY, durationMillis = recording.durationMillis)
+                session.start()
+                observeReplay(session)
+            }
+            is SourceAction.Speed -> {
+                simulator?.source?.setSpeed(action.multiplier)
+                replay?.setSpeed(action.multiplier)
+                state.value = state.value.copy(speed = action.multiplier)
+            }
+            is SourceAction.Seek -> replay?.let { session ->
+                observeAgain(session) { session.seekTo(action.offsetMillis) }
+            }
+            SourceAction.Stop -> stop()
+            SourceAction.Pause -> {
+                simulator?.let {
+                    it.source.pause()
+                    state.value = state.value.copy(
+                        playback = ReplayState.PAUSED, positionMillis = it.source.clock.now().elapsed.toMillis()
+                    )
+                }
+                replay?.let {
+                    it.pause()
+                    refreshReplay(it)
+                }
+            }
+            SourceAction.Resume -> {
+                simulator?.let {
+                    it.source.resume()
+                    state.value = state.value.copy(playback = ReplayState.PLAYING)
+                }
+                replay?.let {
+                    it.start()
+                    refreshReplay(it)
+                }
+            }
+            SourceAction.Reset -> {
+                val active = simulator
+                if (active != null) {
+                    stop()
+                    active.source.reset()
+                    startSimulator(active.source, active.query)
+                } else replay?.let { session ->
+                    observeAgain(session) { session.restart() }
+                }
+            }
+        }
+        Unit
+    }
+
+    private suspend fun startSimulator(source: SyntheticAircraftSource, query: AircraftQuery) {
+        val tracker = AircraftTracker(source.info.id, policy, source.clock)
+        val clock = tracker::motionTime
+        showFrame(InstrumentFrame(tracker.snapshots.value, SIMULATOR_LABEL, clock, clearSelection = true))
+        val collection = scope.launch { tracker.collect(source, query, ticks()) }
+        simulator = Simulator(source, query, collection)
+        state.value = state.value.copy(
+            type = DataSourceType.SIMULATOR, playback = ReplayState.PLAYING
+        )
+        observe(SIMULATOR_LABEL, clock, { tracker.snapshots.value }) {
+            state.value = state.value.copy(positionMillis = source.clock.now().elapsed.toMillis())
+        }
+    }
+
+    private suspend fun observeReplay(session: ReplaySession) {
+        val clock = session::motionTime
+        showFrame(InstrumentFrame(session.snapshots.value, REPLAY_LABEL, clock, clearSelection = true))
+        refreshReplay(session)
+        observe(REPLAY_LABEL, clock, { session.snapshots.value }) { refreshReplay(session) }
+    }
+
+    private fun observe(
+        name: String,
+        clock: () -> TrackingPredictionTime,
+        snapshot: () -> AirspaceSnapshot,
+        refreshControls: () -> Unit
+    ) {
+        observer = scope.launch {
+            var previous: AirspaceSnapshot? = null
+            while (isActive) {
+                val latest = snapshot()
+                if (latest !== previous) {
+                    showFrame(InstrumentFrame(latest, name, clock))
+                    previous = latest
+                }
+                refreshControls()
+                delay(200)
+            }
+        }
+    }
+
+    private suspend fun observeAgain(session: ReplaySession, operation: suspend () -> Unit) {
+        observer?.cancelAndJoin()
+        operation()
+        observeReplay(session)
+    }
+
+    private fun refreshReplay(session: ReplaySession) {
+        state.value = state.value.copy(playback = session.state.value, positionMillis = session.positionMillis)
+    }
+
+    private suspend fun stop() {
+        observer?.cancelAndJoin()
+        observer = null
+        simulator?.collection?.cancelAndJoin()
+        simulator = null
+        replay?.stop()
+        replay = null
+        showFrame(InstrumentFrame(clearSelection = true))
+        state.value = state.value.copy(
+            type = null, playback = ReplayState.STOPPED, positionMillis = 0, durationMillis = null, error = null
+        )
+    }
+
+    private fun ticks() = flow {
+        while (true) {
+            delay(250)
+            emit(Unit)
+        }
+    }
+
+    private data class Simulator(val source: SyntheticAircraftSource, val query: AircraftQuery, val collection: Job)
+
+    private companion object {
+        const val SIMULATOR_LABEL = "SIMULATOR · SYNTHETIC"
+        const val REPLAY_LABEL = "REPLAY · SYNTHETIC RECORDING"
+    }
+}

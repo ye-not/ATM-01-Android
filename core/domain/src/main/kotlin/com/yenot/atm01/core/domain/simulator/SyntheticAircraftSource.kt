@@ -25,12 +25,14 @@ data class SimulatorConfig(
     val denseTargetCount: Int = 100,
     val publicationIntervalMillis: Long = 1_000,
     val epoch: Instant = Instant.parse("2026-01-01T00:00:00Z"),
-    val initialSpeed: Double = 1.0
+    val initialSpeed: Double = 1.0,
+    val scenarioTargetCount: Int? = null
 ) {
     init {
         require(denseTargetCount > 0)
         require(publicationIntervalMillis in 100..5_000)
         require(initialSpeed in 0.1..100.0)
+        require(scenarioTargetCount == null || scenarioTargetCount > 0)
     }
 }
 
@@ -47,15 +49,22 @@ class SyntheticAircraftSource(
     private val sourceStatus = MutableStateFlow(DataSourceStatus(info.id))
     override val status = sourceStatus.asStateFlow()
     private val timeline = VirtualTimeline(config.initialSpeed, nanoTime)
+    private var paused = false
 
     val clock = TrackingClock {
         val elapsed = Duration.ofNanos(timeline.elapsedNanos())
         TrackingTime(config.epoch.plus(elapsed), elapsed)
     }
 
-    fun pause() = timeline.pause()
+    fun pause() = synchronized(timeline) {
+        paused = true
+        timeline.pause()
+    }
 
-    fun resume() = timeline.resume()
+    fun resume() = synchronized(timeline) {
+        paused = false
+        timeline.resume()
+    }
 
     fun setSpeed(speed: Double) = timeline.setSpeed(speed)
 
@@ -66,11 +75,14 @@ class SyntheticAircraftSource(
         }
     }
 
-    fun reset() = timeline.positionAt(0)
+    fun reset() = synchronized(timeline) {
+        timeline.positionAt(0)
+        paused = false
+    }
 
     override fun observeAircraft(query: AircraftQuery) = flow {
         val startMillis = synchronized(timeline) {
-            val start = timeline.start()
+            val start = timeline.start(paused)
             sourceStatus.value = DataSourceStatus(info.id, DataSourceState.CONNECTING)
             start / NANOS_PER_MILLI
         }

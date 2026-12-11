@@ -26,7 +26,7 @@ internal class SyntheticTraffic(
     private val center = GeoPoint(query.latitude, query.longitude)
     private val coverage = minOf(query.radiusMeters, 60_000.0)
     private val random = Random(config.seed)
-    private val routes = List(if (dense) config.denseTargetCount else 6) { index ->
+    private val routes = List(config.scenarioTargetCount ?: if (dense) config.denseTargetCount else 6) { index ->
         val category = when (index % 6) {
             1 -> AircraftSymbol.HELICOPTER
             2 -> AircraftSymbol.GLIDER
