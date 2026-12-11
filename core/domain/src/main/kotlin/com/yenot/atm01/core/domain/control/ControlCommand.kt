@@ -1,5 +1,6 @@
 package com.yenot.atm01.core.domain.control
 
+import com.yenot.atm01.core.domain.radar.RadarFilters
 import com.yenot.atm01.core.domain.radar.RadarGesture
 import com.yenot.atm01.core.domain.tracking.TrackKey
 
@@ -36,6 +37,8 @@ sealed interface ControlCommand {
         }
 
         data class SelectTrack(val key: TrackKey) : Radar
+
+        data class SetFilters(val filters: RadarFilters) : Radar
 
         data object ToggleFollow : Radar
 

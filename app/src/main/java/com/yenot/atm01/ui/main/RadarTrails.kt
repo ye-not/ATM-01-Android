@@ -28,6 +28,7 @@ import com.yenot.atm01.core.domain.radar.RadarTrailMark
 import com.yenot.atm01.core.domain.radar.opacity
 import com.yenot.atm01.core.domain.radar.prepareTrails
 import com.yenot.atm01.core.domain.tracking.TrackHistorySnapshot
+import com.yenot.atm01.core.domain.tracking.TrackKey
 import com.yenot.atm01.core.domain.tracking.TrackingPredictionTime
 import java.time.Instant
 import kotlinx.coroutines.Dispatchers
@@ -57,13 +58,14 @@ internal fun RadarTrails(
     mode: RadarTrailMode,
     motionTime: (() -> TrackingPredictionTime)?,
     modifier: Modifier,
-    testData: Boolean = false
+    testData: Boolean = false,
+    hiddenTracks: Set<TrackKey> = emptySet()
 ) {
     var prepared by remember(motionTime) { mutableStateOf<PreparedRadarTrails?>(null) }
     val jobs = remember { TrailJobs() }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val radius = with(LocalDensity.current) { TRAIL_RADIUS_DP.dp.toPx() }
-    LaunchedEffect(lifecycle, geometry, history, mode, radius, motionTime) {
+    LaunchedEffect(lifecycle, geometry, history, mode, radius, motionTime, hiddenTracks) {
         if (geometry == null || history.tracks.isEmpty() || mode == RadarTrailMode.OFF) {
             prepared = null
             return@LaunchedEffect
@@ -78,7 +80,7 @@ internal fun RadarTrails(
                     prepared = withContext(Dispatchers.Default) {
                         jobs.gate.withLock {
                             geometry.prepareTrails(history, previous, RadarTrailMode.MINUTE_1,
-                                radius.toDouble(), radius.toDouble())
+                                radius.toDouble(), radius.toDouble(), hiddenTracks = hiddenTracks)
                         }
                     }
                     if (testData) Log.i("AtmStage91", "previewMs=${(System.nanoTime() - startedAt) / 1_000_000}")
@@ -86,7 +88,7 @@ internal fun RadarTrails(
                 val cache = prepared
                 prepared = withContext(Dispatchers.Default) {
                     jobs.gate.withLock {
-                        geometry.prepareTrails(history, cache, mode, radius.toDouble(), radius.toDouble())
+                        geometry.prepareTrails(history, cache, mode, radius.toDouble(), radius.toDouble(), hiddenTracks = hiddenTracks)
                     }
                 }
                 published = true
@@ -98,7 +100,7 @@ internal fun RadarTrails(
             }
         }
     }
-    val marks = prepared?.marksFor(geometry, visibleHistory).orEmpty()
+    val marks = prepared?.takeIf { it.hiddenTracks == hiddenTracks }?.marksFor(geometry, visibleHistory).orEmpty()
     if (marks.isEmpty()) return
     var clockSample by remember(motionTime) { mutableStateOf<Instant?>(null) }
     LaunchedEffect(lifecycle, motionTime) {

@@ -2,6 +2,7 @@ package com.yenot.atm01.ui.main
 
 import com.yenot.atm01.core.domain.control.ControlCommand.DataTagMode
 import com.yenot.atm01.core.domain.control.RadarRanges
+import com.yenot.atm01.core.domain.radar.RadarFilters
 import com.yenot.atm01.core.domain.radar.RadarNavigation
 import com.yenot.atm01.core.domain.radar.RadarVectorMode
 import com.yenot.atm01.core.domain.radar.RadarTrailMode
@@ -20,6 +21,7 @@ data class RadarUiState(
     val dataTagMode: DataTagMode = DataTagMode.BASIC,
     val vectorMode: RadarVectorMode = RadarVectorMode.MINUTE_1,
     val trailMode: RadarTrailMode = RadarTrailMode.MINUTES_5,
+    val filters: RadarFilters = RadarFilters(),
     val followEnabled: Boolean = false,
     val lastLostAircraft: Aircraft? = null
 ) {

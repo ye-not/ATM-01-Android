@@ -1,5 +1,6 @@
 package com.yenot.atm01.core.domain.control
 
+import com.yenot.atm01.core.domain.radar.RadarFilters
 import com.yenot.atm01.core.domain.radar.RadarGesture
 import com.yenot.atm01.core.domain.tracking.TrackKey
 
@@ -36,6 +37,8 @@ sealed interface InputAction {
     data object Tap : InputAction
 
     data class SelectTrack(val key: TrackKey?) : InputAction
+
+    data class SetFilters(val filters: RadarFilters) : InputAction
 
     data class MoveRadar(val gesture: RadarGesture) : InputAction
 }

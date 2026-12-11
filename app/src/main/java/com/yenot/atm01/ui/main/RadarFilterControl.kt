@@ -1,0 +1,143 @@
+package com.yenot.atm01.ui.main
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import com.yenot.atm01.core.designsystem.theme.AtmColors
+import com.yenot.atm01.core.designsystem.theme.AtmDimensions
+import com.yenot.atm01.core.designsystem.theme.AtmTypography
+import com.yenot.atm01.core.domain.control.InputAction
+import com.yenot.atm01.core.domain.control.RadarInputMapper
+import com.yenot.atm01.core.domain.radar.RadarFilters
+import com.yenot.atm01.core.domain.settings.AltitudeUnit
+import java.math.BigDecimal
+import java.math.MathContext
+
+@Composable
+internal fun RadarFilterControl(
+    filters: RadarFilters,
+    unit: AltitudeUnit,
+    sendInput: ((String, InputAction) -> Unit)?
+) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    RadarZoomButton("FILTER", "Radar filters", sendInput != null) { open = true }
+    if (filters.isActive) {
+        Text(
+            text = filterStatus(filters, unit),
+            modifier = Modifier.padding(start = AtmDimensions.SpaceXs),
+            color = AtmColors.Caution,
+            style = AtmTypography.Status
+        )
+    }
+    if (open && sendInput != null) {
+        RadarFilterDialog(filters, unit, onDismiss = { open = false }) {
+            sendInput(RadarInputMapper.FILTERS, InputAction.SetFilters(it))
+            open = false
+        }
+    }
+}
+
+@Composable
+private fun RadarFilterDialog(
+    filters: RadarFilters,
+    unit: AltitudeUnit,
+    onDismiss: () -> Unit,
+    onApply: (RadarFilters) -> Unit
+) {
+    val initialMin = filters.minimumAltitudeMeters?.let { altitudeText(it, unit) }.orEmpty()
+    val initialMax = filters.maximumAltitudeMeters?.let { altitudeText(it, unit) }.orEmpty()
+    var showGround by rememberSaveable { mutableStateOf(filters.showGround) }
+    var minimum by rememberSaveable(unit) { mutableStateOf(initialMin) }
+    var maximum by rememberSaveable(unit) { mutableStateOf(initialMax) }
+    val minMeters = if (minimum == initialMin) filters.minimumAltitudeMeters else parseAltitude(minimum, unit)
+    val maxMeters = if (maximum == initialMax) filters.maximumAltitudeMeters else parseAltitude(maximum, unit)
+    val draft = RadarFilters(showGround, minMeters, maxMeters)
+    val invalidMin = minimum.isNotBlank() && minMeters == null
+    val invalidMax = maximum.isNotBlank() && maxMeters == null
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = AtmColors.Panel,
+        title = { Text("RADAR FILTERS", style = AtmTypography.InstrumentValue) },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(AtmDimensions.SpaceXs)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = showGround, onCheckedChange = { showGround = it })
+                    Text("Show ground targets")
+                }
+                OutlinedTextField(
+                    value = minimum,
+                    onValueChange = { minimum = it },
+                    label = { Text("Minimum altitude (${unit.name})") },
+                    isError = invalidMin || !draft.isValid,
+                    singleLine = true
+                )
+                OutlinedTextField(
+                    value = maximum,
+                    onValueChange = { maximum = it },
+                    label = { Text("Maximum altitude (${unit.name})") },
+                    isError = invalidMax || !draft.isValid,
+                    singleLine = true
+                )
+                Text(
+                    when {
+                        invalidMin || invalidMax -> "Enter a finite altitude."
+                        !draft.isValid -> "Minimum must not exceed maximum."
+                        else -> "Leave either limit blank to disable it."
+                    },
+                    color = if (invalidMin || invalidMax || !draft.isValid) AtmColors.Warning else AtmColors.TextSecondary,
+                    style = AtmTypography.Status
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onApply(draft) }, enabled = !invalidMin && !invalidMax && draft.isValid) {
+                Text("APPLY")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { onApply(RadarFilters()) }) { Text("RESET") }
+            TextButton(onClick = onDismiss) { Text("CANCEL") }
+        }
+    )
+}
+
+internal fun parseAltitude(text: String, unit: AltitudeUnit): Double? =
+    text.trim().replace(',', '.').toDoubleOrNull()
+        ?.let { altitudeMeters(it, unit) }?.takeIf { it.isFinite() }
+
+private fun altitudeText(meters: Double, unit: AltitudeUnit): String {
+    val value = BigDecimal.valueOf(meters)
+    val display = if (unit == AltitudeUnit.FT) {
+        value.divide(BigDecimal.valueOf(altitudeMeters(1.0, unit)), MathContext.DECIMAL128)
+    } else value
+    val rounded = display.round(MathContext(12)).stripTrailingZeros()
+    return if (rounded.abs() in BigDecimal("0.001")..BigDecimal("999999999") || rounded.signum() == 0) {
+        rounded.toPlainString()
+    } else rounded.toString()
+}
+
+internal fun filterStatus(filters: RadarFilters, unit: AltitudeUnit): String = buildString {
+    append("FILTER ACTIVE")
+    if (!filters.showGround) append(" · GROUND HIDDEN")
+    filters.minimumAltitudeMeters?.let { append(" · MIN ${altitudeText(it, unit)} ${unit.name}") }
+    filters.maximumAltitudeMeters?.let { append(" · MAX ${altitudeText(it, unit)} ${unit.name}") }
+}

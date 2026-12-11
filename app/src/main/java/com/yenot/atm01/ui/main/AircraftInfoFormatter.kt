@@ -92,6 +92,9 @@ private fun displayText(value: String?): String =
     value?.trim()?.takeIf { it.isNotEmpty() } ?: UNKNOWN
 
 
+internal fun altitudeMeters(value: Double, unit: AltitudeUnit): Double =
+    if (unit == AltitudeUnit.FT) value * METERS_PER_FOOT else value
+
 internal fun altitudeValue(meters: Double, unit: AltitudeUnit): Double =
     if (unit == AltitudeUnit.FT) meters / METERS_PER_FOOT else meters
 

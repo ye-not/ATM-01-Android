@@ -235,6 +235,11 @@ class MainScreenViewModel internal constructor(
 
                 ControlCommand.Radar.Recenter -> radar.recenter()
 
+                is ControlCommand.Radar.SetFilters -> {
+                    if (!command.filters.isValid) return@withLock CommandResult.Rejected("Invalid altitude range")
+                    radar.copy(filters = command.filters)
+                }
+
                 ControlCommand.Radar.ToggleFollow -> when {
                     radar.followEnabled -> radar.copy(followEnabled = false)
                     radar.canFollow -> radar.copy(followEnabled = true).centerOnSelection()

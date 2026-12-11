@@ -66,7 +66,8 @@ class PreparedRadarTrails internal constructor(
     internal val windowSeconds: Long,
     internal val padding: Double,
     internal val cellPixels: Double,
-    val stats: TrailPreparationStats
+    val stats: TrailPreparationStats,
+    val hiddenTracks: Set<TrackKey>
 ) {
     fun marksFor(geometry: RadarGeometry?, history: TrackHistorySnapshot?): List<RadarTrailMark> =
         if (this.geometry === geometry && this.history === history) marks else emptyList()
@@ -87,12 +88,13 @@ suspend fun RadarGeometry.prepareTrails(
     mode: RadarTrailMode = RadarTrailMode.MINUTES_15,
     paddingPixels: Double = 0.0,
     cellPixels: Double = 0.0,
-    spatialFilter: Boolean = true
+    spatialFilter: Boolean = true,
+    hiddenTracks: Set<TrackKey> = emptySet()
 ): PreparedRadarTrails {
     val context = currentCoroutineContext()
     context.ensureActive()
     if (previous != null && previous.matches(this, history) && previous.windowSeconds == mode.seconds &&
-        previous.padding == paddingPixels && previous.cellPixels == cellPixels) return previous
+        previous.padding == paddingPixels && previous.cellPixels == cellPixels && previous.hiddenTracks == hiddenTracks) return previous
     val reusable = previous?.reuse(this).orEmpty()
     val projected = HashMap<TrackKey, TrailProjection>()
     val effectiveCell = if (cellPixels > 0) maxOf(cellPixels, viewport.widthPixels / 2048, viewport.heightPixels / 2048) else 0.0
@@ -109,6 +111,11 @@ suspend fun RadarGeometry.prepareTrails(
     if (mode != RadarTrailMode.OFF) for ((key, fixes) in history.tracks) {
         val previousTrack = reusable[key]
         val unchanged = previousTrack?.fixes === fixes
+        // Hidden tracks retain reusable projection data but cannot occupy a display cell.
+        if (key in hiddenTracks) {
+            if (unchanged) projected[key] = requireNotNull(previousTrack)
+            continue
+        }
         val oldIndices = if (previousTrack != null && !unchanged)
             previousTrack.fixes.withIndex().associate { it.value to it.index } else emptyMap()
         var planes = if (unchanged) requireNotNull(previousTrack).planes else arrayOfNulls(fixes.size)
@@ -162,7 +169,7 @@ suspend fun RadarGeometry.prepareTrails(
     }
     context.ensureActive()
     return PreparedRadarTrails(this, history, projected, if (columns == 0) exact.values.toList() else grid.filterNotNull(), mode.seconds,
-        paddingPixels, cellPixels, TrailPreparationStats(outside, projections, cachedCount))
+        paddingPixels, cellPixels, TrailPreparationStats(outside, projections, cachedCount), hiddenTracks)
 }
 
 /** Brightness is computed from elapsed source time independently of geographic projection. */

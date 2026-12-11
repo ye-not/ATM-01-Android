@@ -103,11 +103,14 @@ fun RadarDisplay(
                 color = AtmColors.TextSecondary,
                 style = AtmTypography.InstrumentLabel
             )
-            Text(
-                text = ranges.last(),
-                color = AtmColors.Primary,
-                style = AtmTypography.InstrumentValue
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = ranges.last(),
+                    color = AtmColors.Primary,
+                    style = AtmTypography.InstrumentValue
+                )
+                RadarFilterControl(state.filters, settings.altitudeUnit, onRadarInput)
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 RadarZoomButton(
                     symbol = "+",
@@ -170,7 +173,7 @@ fun RadarDisplay(
 }
 
 @Composable
-private fun RadarZoomButton(symbol: String, description: String, enabled: Boolean, onClick: () -> Unit) {
+internal fun RadarZoomButton(symbol: String, description: String, enabled: Boolean, onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .then(
@@ -212,6 +215,7 @@ private class PublishedRadarTargets(
     val tags: PreparedAircraftTags?,
     val vectorMode: RadarVectorMode,
     val selection: TrackKey?,
+    val hiddenTracks: Set<TrackKey>,
     val sequence: Long
 )
 
@@ -241,8 +245,11 @@ private fun RadarScope(
     val tagMode = state.dataTagMode
     val vectorMode = state.vectorMode
     val selection = state.selectedTrackKey
+    val hiddenTracks = remember(state.filters, airspace, selection, confirmedEmergencies) {
+        state.filters.hiddenTracks(airspace.targets, selection, confirmedEmergencies)
+    }
     var prepared by remember(motionTime, sourceId) { mutableStateOf<PublishedRadarTargets?>(null) }
-    LaunchedEffect(lifecycle, geometry, airspace, motionTime, confirmedEmergencies, tagMode, vectorMode, selection, units, style, testData) {
+    LaunchedEffect(lifecycle, geometry, airspace, motionTime, confirmedEmergencies, tagMode, vectorMode, selection, units, style, testData, hiddenTracks) {
         if (geometry == null || airspace.targets.isEmpty()) {
             prepared = null
             return@LaunchedEffect
@@ -257,10 +264,12 @@ private fun RadarScope(
                     val next = withContext(Dispatchers.Default) {
                         val targets = geometry.prepareTargets(airspace, confirmedEmergencies, previous?.targets,
                             sampled, vectorMode)
-                        val view = TagPresentation(targets.marksFor(geometry, sourceId), airspace, geometry.viewport)
+                        val marks = targets.marksFor(geometry, sourceId)
+                        val visibleMarks = if (hiddenTracks.isEmpty()) marks else marks.filterNot { it.key in hiddenTracks }
+                        val view = TagPresentation(visibleMarks, airspace, geometry.viewport)
                         val tags = if (tagMode == DataTagMode.OFF && selection == null) null else
                             PreparedAircraftTags.prepare(view, tagMode, units, style, previous?.tags, testData, selection)
-                        PublishedRadarTargets(geometry, airspace, targets, view, tags, vectorMode, selection, (previous?.sequence ?: 0L) + 1L)
+                        PublishedRadarTargets(geometry, airspace, targets, view, tags, vectorMode, selection, hiddenTracks, (previous?.sequence ?: 0L) + 1L)
                     }
                     ensureActive()
                     prepared = next
@@ -275,7 +284,7 @@ private fun RadarScope(
     }
     val viewport = geometry?.viewport
     val published = prepared?.takeIf { airspace.targets.isNotEmpty() && it.geometry === geometry &&
-        it.airspace.status?.sourceId == sourceId }
+        it.airspace.status?.sourceId == sourceId && it.hiddenTracks == hiddenTracks }
     val marks = published?.presentation?.marks.orEmpty()
     val tags = published?.takeIf { it.selection == selection }?.tags?.takeIf { it.mode == tagMode && it.units == units && it.style == style }
     val vectorsVisible = published?.vectorMode == vectorMode && vectorMode != RadarVectorMode.OFF
@@ -304,7 +313,7 @@ private fun RadarScope(
                 RadarLabel(range, ring * 0.8660254, -ring * 0.5)
             }
             if (state.trailMode != RadarTrailMode.OFF) {
-                RadarTrails(geometry, airspace.history, published?.airspace?.history, state.trailMode, motionTime, Modifier.matchParentSize(), testData)
+                RadarTrails(geometry, airspace.history, published?.airspace?.history, state.trailMode, motionTime, Modifier.matchParentSize(), testData, hiddenTracks)
             }
             if (vectorsVisible && marks.any { it.vectorEnd != null }) {
                 RadarVectors(marks, Modifier.matchParentSize().testTag("aircraftVectors"))
