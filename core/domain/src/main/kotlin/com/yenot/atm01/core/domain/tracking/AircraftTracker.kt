@@ -38,6 +38,8 @@ class AircraftTracker(
     private val origin = clock.now()
     private var elapsed = origin.elapsed
     private val tracks = LinkedHashMap<TrackKey, TrackedAircraft>()
+    // Retain one local alias per provider per live track across position handovers.
+    private val providerAliases = HashMap<TrackKey, MutableMap<String, String>>()
     private val emergencies = EmergencyEvents()
     private val history = TrackHistory(policy.maxTrailPointsPerTrack)
     // Recent expirations prevent undated repeats from being reinserted indefinitely.
@@ -122,6 +124,7 @@ class AircraftTracker(
         val aliases = HashMap<String, MutableSet<String>>()
         for ((key, track) in tracks) {
             if (key.kind != TrackKeyKind.ICAO24) continue
+            providerAliases[key]?.values?.forEach { aliases.getOrPut(it) { HashSet() }.add(key.value) }
             aliases.getOrPut(track.latestObservation.identity.id) { HashSet() }.add(key.value)
             track.positionObservation?.let { aliases.getOrPut(it.identity.id) { HashSet() }.add(key.value) }
         }
@@ -147,6 +150,11 @@ class AircraftTracker(
             if (key != localKey && known.size == 1) promote(localKey, key)
             reported.add(key)
             update(key, observation, now)
+            if (identity.icao24 != null && key in tracks) {
+                observation.providerId?.let { provider ->
+                    providerAliases.getOrPut(key) { HashMap() }[provider] = identity.id
+                }
+            }
         }
         expire(now)
         val old = state.value
@@ -202,7 +210,7 @@ class AircraftTracker(
             val created = TrackedAircraft(observation, position, evidence, now,
                 if (fresh) TrackState.CURRENT else TrackState.STALE)
             tracks[key] = created
-            emergencies.observe(key, created, metadataChanged = true)
+            emergencies.observe(key, created, observation)
             history.append(key, position?.position)
             return
         }
@@ -211,11 +219,12 @@ class AircraftTracker(
         val updated = next.copy(state = classify(next, now))
         if (updated != old) {
             tracks[key] = updated
-            emergencies.observe(key, updated, updated.latestObservation !== old.latestObservation)
             if (updated.positionObservation !== old.positionObservation) {
                 history.append(key, updated.positionObservation?.position)
             }
         }
+        // An explicit code may predate the latest metadata but follow the last explicit code.
+        if (updated != old || observation.squawk != null) emergencies.observe(key, updated, observation)
     }
 
     private fun mergeTracks(old: TrackedAircraft, candidate: TrackedAircraft): TrackedAircraft {
@@ -276,6 +285,7 @@ class AircraftTracker(
                 if (entry.key.kind == TrackKeyKind.ICAO24) {
                     retire(TrackKey(sourceId, TrackKeyKind.SOURCE_LOCAL, track.latestObservation.identity.id))
                 }
+                providerAliases.remove(entry.key)
                 emergencies.lose(entry.key)
                 history.remove(entry.key)
                 iterator.remove()
@@ -285,7 +295,7 @@ class AircraftTracker(
                 if (lifecycle != track.state) {
                     val updated = track.copy(state = lifecycle)
                     entry.setValue(updated)
-                    emergencies.observe(entry.key, updated, metadataChanged = false)
+                    emergencies.observe(entry.key, updated)
                 }
             }
         }
@@ -299,7 +309,8 @@ class AircraftTracker(
         val previous = state.value
         val trails = history.snapshot(now)
         if (trails !== previous.history || status != previous.status || query != previous.lastSuccessfulQuery ||
-            reportedCount != previous.reportedCount || tracks != previous.targets
+            reportedCount != previous.reportedCount || tracks != previous.targets ||
+            emergencies.retained != previous.emergencies
         ) state.value = AirspaceSnapshot(status, query, reportedCount, tracks, trails, emergencies.retained, emergencies.closed)
     }
 }

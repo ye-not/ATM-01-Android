@@ -60,6 +60,25 @@ class RadarFollowTest {
     }
 
     @Test
+    fun providerHandoverPreservesSelectionAndFollow() = runBlocking {
+        fun frame(provider: String, longitude: Double): AirspaceSnapshot {
+            val track = track(longitude)
+            val observation = track.latestObservation.copy(
+                identity = AircraftIdentity(provider, canonical.value), providerId = provider
+            )
+            return snapshot(canonical, track.copy(latestObservation = observation, positionObservation = observation))
+        }
+        val model = model()
+        model.updateAirspace(frame("a", 38.0))
+        model.send(Radar.SelectTrack(canonical))
+        model.updateAirspace(frame("b", 39.0))
+        model.updateFollowCenter()
+        assertTrue(model.radar.followEnabled)
+        assertEquals(canonical, model.radar.selectedTrackKey)
+        assertEquals(GeoPoint(56.0, 39.0), model.radar.navigation.center)
+    }
+
+    @Test
     fun sourceChangeClearsSelectionAndStopsFollow() = runBlocking {
         val model = model()
         model.send(Radar.SelectTrack(key))

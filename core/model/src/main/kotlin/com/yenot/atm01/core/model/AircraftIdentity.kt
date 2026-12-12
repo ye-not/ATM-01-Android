@@ -2,6 +2,7 @@ package com.yenot.atm01.core.model
 
 data class AircraftIdentity(
     val id: String,
+    /** Verified ICAO address only. Provider-local and non-ICAO addresses belong in id. */
     val icao24: String? = null,
     val registration: String? = null,
     val aircraftType: String? = null,

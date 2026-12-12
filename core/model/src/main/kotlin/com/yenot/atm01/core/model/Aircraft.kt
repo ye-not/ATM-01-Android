@@ -11,10 +11,13 @@ data class Aircraft(
     val emergency: String? = null,
     val sourceId: String,
     val lastSeenAt: Instant? = null,
-    val receivedAt: Instant
+    val receivedAt: Instant,
+    /** Original provider inside a composite source. */
+    val providerId: String? = null
 ) {
     init {
         require(sourceId.isNotBlank())
+        require(providerId == null || providerId.isNotBlank())
         require(
             squawk == null ||
                 squawk.matches(Regex("[0-7]{4}"))

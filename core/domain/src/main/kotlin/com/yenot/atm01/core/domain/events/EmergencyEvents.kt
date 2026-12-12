@@ -3,6 +3,7 @@ package com.yenot.atm01.core.domain.events
 import com.yenot.atm01.core.domain.tracking.TrackKey
 import com.yenot.atm01.core.domain.tracking.TrackedAircraft
 import com.yenot.atm01.core.domain.tracking.TrackState
+import com.yenot.atm01.core.model.Aircraft
 import java.time.Instant
 import java.util.UUID
 
@@ -41,11 +42,11 @@ internal class EmergencyEvents {
     val retained: Map<TrackKey, AviationEvent> get() = open
     val closed: List<AviationEvent> get() = recent.map { it.event }
 
-    fun observe(key: TrackKey, track: TrackedAircraft, metadataChanged: Boolean) {
+    fun observe(key: TrackKey, track: TrackedAircraft, sample: Aircraft? = null) {
         val observation = track.latestObservation
-        val order = ObservationOrder(observation.lastSeenAt ?: observation.position?.updatedAt, observation.receivedAt)
+        val order = ObservationOrder(sample?.lastSeenAt ?: sample?.position?.updatedAt, sample?.receivedAt ?: observation.receivedAt)
         val lastConfirmation = confirmations[key]
-        val code = observation.squawk.takeIf { metadataChanged && (lastConfirmation == null || order > lastConfirmation.order) }
+        val code = sample?.squawk.takeIf { lastConfirmation == null || order > lastConfirmation.order }
         val category = EmergencyCategory.fromSquawk(code)
         if (code != null) {
             val previousCategoryAt = if (lastConfirmation?.category != category) lastConfirmation?.order
@@ -114,7 +115,7 @@ internal class EmergencyEvents {
                 }
             }
         }
-        observe(canonical, merged, metadataChanged = false)
+        observe(canonical, merged)
     }
 
     private fun archive(
