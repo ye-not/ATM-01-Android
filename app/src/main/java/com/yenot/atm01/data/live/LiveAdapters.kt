@@ -5,6 +5,9 @@ import java.io.IOException
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.time.Instant
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeParseException
 import kotlin.math.ceil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
@@ -75,8 +78,11 @@ internal class LiveAdapter(
     }.flowOn(Dispatchers.IO).buffer(0)
 
     private suspend fun request(query: AircraftQuery): DataSourceEvent {
-        fun failure(type: DataSourceErrorType, status: Int? = null) =
-            DataSourceEvent.Failure(info.id, DataSourceError(type, httpStatusCode = status, occurredAt = now()))
+        fun failure(type: DataSourceErrorType, status: Int? = null, retry: String? = null): DataSourceEvent.Failure {
+            val at = now()
+            return DataSourceEvent.Failure(info.id, DataSourceError(type, httpStatusCode = status, occurredAt = at,
+                retryAfter = retry?.let { retryDeadline(it, at) }))
+        }
         val url = provider.endpoint(query) ?: return failure(DataSourceErrorType.UNSUPPORTED_QUERY)
         val secret = if (provider === Provider.AdsbFi) null else key()?.takeIf { it.isNotBlank() }
         if ((provider is Provider.FlyItaly && secret == null) || secret?.any { it.code !in 33..126 } == true)
@@ -94,7 +100,7 @@ internal class LiveAdapter(
                 in 500..599 -> DataSourceErrorType.SERVER
                 400, 422 -> DataSourceErrorType.UNSUPPORTED_QUERY
                 else -> DataSourceErrorType.INVALID_RESPONSE
-            }, reply.status.takeIf { it in 100..599 })
+            }, reply.status.takeIf { it in 100..599 }, reply.retryAfter)
         } catch (_: SocketTimeoutException) {
             failure(DataSourceErrorType.TIMEOUT)
         } catch (_: InvalidPayload) {
@@ -104,3 +110,38 @@ internal class LiveAdapter(
         }
     }
 }
+
+internal fun retryDeadline(value: String, at: Instant): Instant? {
+    val raw = value.trim()
+    raw.toLongOrNull()?.let { seconds ->
+        return if (seconds in 0..Int.MAX_VALUE.toLong()) at.plusSeconds(seconds) else null
+    }
+    return try {
+        ZonedDateTime.parse(raw, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().takeIf { it > at }
+    } catch (_: DateTimeParseException) {
+        null
+    }
+}
+
+/** Per-session construction. Credentials are only evaluated inside a request. */
+internal class ProviderConfig(
+    val provider: Provider,
+    val policy: PollPolicy,
+    private val key: () -> String? = { null },
+    private val connectMs: Int = 5000,
+    private val readMs: Int = 10000
+) {
+    fun source(): PollingSource {
+        val unit = if (provider is Provider.FlyItaly) 1000.0 else 1852.0
+        val limit = if (provider is Provider.FlyItaly) provider.plan.maxKm?.times(unit) else 250 * unit
+        val effective = policy.copy(radiusUnitMeters = unit,
+            maxRadiusMeters = minOf(policy.maxRadiusMeters, limit ?: policy.maxRadiusMeters))
+        return PollingSource(LiveAdapter(provider, key, AircraftHttps(connectMs, readMs)), effective)
+    }
+}
+
+internal val standbyProviders = listOf(
+    ProviderConfig(Provider.AdsbFi, PollPolicy(false, 5000, 1000, 463000.0)),
+    ProviderConfig(Provider.AdsbLol, PollPolicy(false, 180000, 180000, 463000.0, maxBackoffMs = 900000)),
+    ProviderConfig(Provider.FlyItaly(), PollPolicy(false, 10000, 2000, 500000.0))
+)

@@ -111,7 +111,11 @@ internal fun DiagnosticsScreen(
                 Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(AtmDimensions.SpaceMd)
             ) {
-                if (sourceControls != null) SourceControls(sourceControls, onSourceAction)
+                if (sourceControls != null) {
+                    if (sourceControls.live.enabled > 0) LivePanel(sourceControls.live)
+                    SourceControls(sourceControls, onSourceAction)
+                    if (sourceControls.live.enabled == 0) LivePanel(sourceControls.live)
+                }
                 for (row in groups.chunked(columns)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(AtmDimensions.SpaceMd)) {
                         for ((title, values) in row) {

@@ -1,0 +1,84 @@
+package com.yenot.atm01.ui.diagnostics
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.yenot.atm01.core.designsystem.theme.AtmColors
+import com.yenot.atm01.core.designsystem.theme.AtmTypography
+import com.yenot.atm01.core.domain.datasource.LiveDiagnostics
+import com.yenot.atm01.core.domain.datasource.ProviderStats
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+private val utc = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.ROOT).withZone(ZoneOffset.UTC)
+private fun Instant?.stamp() = this?.let(utc::format) ?: "—"
+
+@Composable
+internal fun LivePanel(live: LiveDiagnostics) {
+    val color = when {
+        live.enabled == 0 -> AtmColors.TextSecondary
+        live.working == live.enabled -> AtmColors.Active
+        else -> AtmColors.Caution
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("LIVE / ${live.state}    ENABLED ${live.enabled}    WORKING ${live.working}    TARGETS ${live.targets}",
+            style = AtmTypography.InstrumentTitle, color = color)
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val columns = if (maxWidth >= 810.dp) 3 else if (maxWidth >= 540.dp) 2 else 1
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (line in live.providers.chunked(columns)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (provider in line) ProviderCard(provider, Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+        Text("UTC   /   REQUEST RADIUS ONLY   ·   RECEIVER COVERAGE UNKNOWN",
+            color = AtmColors.TextSecondary, style = AtmTypography.InstrumentLabel)
+    }
+}
+
+@Composable
+private fun ProviderCard(p: ProviderStats, modifier: Modifier) {
+    val (label, color) = when {
+        !p.enabled -> "OFF" to AtmColors.TextInactive
+        p.busy -> "REQUESTING" to AtmColors.Caution
+        p.streak > 0 -> "RETRY" to AtmColors.Warning
+        p.working -> "ACTIVE" to AtmColors.Active
+        else -> "WAITING" to AtmColors.TextSecondary
+    }
+    Column(modifier.background(AtmColors.Panel).border(1.dp, AtmColors.Border).padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(p.name, color = AtmColors.TextPrimary, style = AtmTypography.InstrumentTitle)
+            Text(label, color = color, style = AtmTypography.InstrumentTitle)
+        }
+        if (!p.enabled) return@Column
+        Metric("Last request", p.attempted.stamp())
+        Metric("Last success", p.succeeded.stamp())
+        Metric("Duration", p.durationMs?.let { "$it ms" } ?: "—")
+        Metric("Aircraft", p.count?.toString() ?: "—")
+        Metric("Success / failed", "${p.successes} / ${p.failures}")
+        Metric("Error streak", p.streak.toString())
+        Metric("Last error", p.httpCode?.let { "HTTP $it" } ?: p.error?.name ?: "—")
+        Metric("Interval", String.format(Locale.ROOT, "%.1f s", p.intervalMs / 1000.0))
+        Metric("Next attempt", p.next.stamp())
+        Metric("Radius", p.requested?.let {
+            String.format(Locale.ROOT, "%.1f NM", it.radiusMeters / 1852) + if (p.partial) " · PARTIAL" else ""
+        } ?: "—", p.partial)
+    }
+}
+
+@Composable
+private fun Metric(label: String, value: String, caution: Boolean = false) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, color = AtmColors.TextSecondary, style = AtmTypography.Status)
+        Text(value, color = if (caution) AtmColors.Caution else AtmColors.TextPrimary, style = AtmTypography.Status)
+    }
+}

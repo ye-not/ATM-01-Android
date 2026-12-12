@@ -1,6 +1,11 @@
 package com.yenot.atm01.ui.sources
 
 import com.yenot.atm01.core.domain.datasource.AircraftQuery
+import com.yenot.atm01.core.domain.datasource.LivePolling
+import com.yenot.atm01.core.domain.datasource.LiveDiagnostics
+import com.yenot.atm01.core.domain.datasource.ProviderStats
+import com.yenot.atm01.data.live.standbyProviders
+import kotlinx.coroutines.flow.StateFlow
 import com.yenot.atm01.core.domain.datasource.DataSourceType
 import com.yenot.atm01.core.domain.replay.ReplayRecording
 import com.yenot.atm01.core.domain.replay.ReplaySession
@@ -32,6 +37,7 @@ internal enum class BuiltInRecording(val asset: String, val label: String) {
 }
 
 internal sealed interface SourceAction {
+    class StartLive(val session: LivePolling, val queries: StateFlow<AircraftQuery>) : SourceAction
     data class StartSimulator(val scenario: SimulatorScenario, val count: Int) : SourceAction
     data class StartReplay(val recording: BuiltInRecording) : SourceAction
     data class Speed(val multiplier: Double) : SourceAction
@@ -42,7 +48,12 @@ internal sealed interface SourceAction {
     data object Reset : SourceAction
 }
 
+private val standby = LiveDiagnostics(standbyProviders.map {
+    ProviderStats(it.provider.name, it.policy.enabled, it.policy.intervalMs)
+}, 0)
+
 internal data class SourceControlsState(
+    val live: LiveDiagnostics = standby,
     val type: DataSourceType? = null,
     val playback: ReplayState = ReplayState.STOPPED,
     val speed: Double = 1.0,
@@ -72,12 +83,25 @@ internal class InstrumentSources(
     private val state = MutableStateFlow(SourceControlsState())
     val controls = state.asStateFlow()
 
+    private var liveCollection: Job? = null
     private var simulator: Simulator? = null
     private var replay: ReplaySession? = null
     private var observer: Job? = null
 
     suspend fun execute(action: SourceAction) = commands.withLock {
         when (action) {
+            is SourceAction.StartLive -> {
+                stop()
+                val session = action.session
+                val tracker = AircraftTracker(session.live.info.id, policy)
+                val clock = tracker::motionTime
+                showFrame(InstrumentFrame(tracker.snapshots.value, "LIVE", clock, clearSelection = true))
+                liveCollection = scope.launch { session.collect(tracker, action.queries, ticks()) }
+                state.value = state.value.copy(type = DataSourceType.LIVE, live = session.diagnostics(tracker))
+                observe("LIVE", clock, { tracker.snapshots.value }) {
+                    state.value = state.value.copy(live = session.diagnostics(tracker))
+                }
+            }
             is SourceAction.StartSimulator -> {
                 stop()
                 state.value = state.value.copy(scenario = action.scenario, targetCount = action.count)
@@ -205,13 +229,15 @@ internal class InstrumentSources(
     private suspend fun stop() {
         observer?.cancelAndJoin()
         observer = null
+        liveCollection?.cancelAndJoin()
+        liveCollection = null
         simulator?.collection?.cancelAndJoin()
         simulator = null
         replay?.stop()
         replay = null
         showFrame(InstrumentFrame(clearSelection = true))
         state.value = state.value.copy(
-            type = null, playback = ReplayState.STOPPED, positionMillis = 0, durationMillis = null, error = null
+            live = standby, type = null, playback = ReplayState.STOPPED, positionMillis = 0, durationMillis = null, error = null
         )
     }
 

@@ -18,6 +18,9 @@ class MultiSourceLive(
     private val now: () -> Instant = Instant::now
 ) : AircraftDataSource {
     private val sources = providers.toList()
+    private val scheduled = sources.filterIsInstance<PollingSource>().takeIf { it.size == sources.size }
+    private fun pollingState() = scheduled?.map { it.stats.value }?.liveState()
+
     override val info = DataSourceInfo(id, "LIVE", DataSourceType.LIVE, sources.any { it.info.requiresInternet })
     private val subscription = Mutex()
     private val health = MutableStateFlow(DataSourceStatus(id))
@@ -32,7 +35,7 @@ class MultiSourceLive(
     override fun observeAircraft(query: AircraftQuery): Flow<DataSourceEvent> = flow {
         check(subscription.tryLock()) { "LIVE is already being collected" }
         try {
-            health.value = DataSourceStatus(info.id, DataSourceState.CONNECTING)
+            health.value = DataSourceStatus(info.id, pollingState() ?: DataSourceState.CONNECTING)
             val attempts = mutableMapOf<String, Instant>()
             val failures = mutableMapOf<String, DataSourceError>()
             responses(query).collect { (provider, event) ->
@@ -48,7 +51,7 @@ class MultiSourceLive(
                     val success = event is DataSourceEvent.Snapshot
                     health.value = DataSourceStatus(
                         sourceId = info.id,
-                        state = if (failures.isEmpty()) DataSourceState.ACTIVE else DataSourceState.DEGRADED,
+                        state = pollingState() ?: if (failures.isEmpty()) DataSourceState.ACTIVE else DataSourceState.DEGRADED,
                         lastAttemptAt = attempts.values.maxOrNull(),
                         lastSuccessAt = if (success) maxOf(previous.lastSuccessAt ?: time, time) else previous.lastSuccessAt,
                         lastError = failures.values.maxByOrNull { it.occurredAt },
@@ -66,6 +69,7 @@ class MultiSourceLive(
     private fun responses(query: AircraftQuery) = channelFlow {
         for (source in sources) launch {
             val provider = source.info.id
+            val expected = (source as? PollingSource)?.area(query) ?: query
             try {
                 source.observeAircraft(query).collect { event ->
                     val batch = when (event) {
@@ -75,7 +79,7 @@ class MultiSourceLive(
                         }
                         is DataSourceEvent.Snapshot -> {
                             val data = event.data
-                            require(data.sourceId == provider && data.query == query)
+                            require(data.sourceId == provider && data.query == expected)
                             val aircraft = data.aircraft.map {
                                 val identity = it.identity
                                 // Length prefix keeps arbitrary provider and local IDs unambiguous.
