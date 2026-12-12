@@ -231,25 +231,27 @@ class MainScreenViewModel internal constructor(
 
         mutableEditor.value = current.copy(saving = true, saveError = null)
         viewModelScope.launch {
+            // Stop LIVE and complete credential changes before an unrelated DataStore write can fail.
+            if (providerEdit != null) {
+                try {
+                    val owner = sources ?: throw IOException()
+                    owner.configure(providerEdit)
+                } catch (_: IOException) {
+                    mutableEditor.value = current.copy(saveError = "LIVE blocked. Provider save unconfirmed. Check DATA SOURCES.")
+                    return@launch
+                }
+            }
+            val prefix = if (providerEdit == null) "" else "Provider saved. "
             try {
                 repository.update { stored ->
                     if (stored != original) throw SettingsChangedException()
                     updated
                 }
-                if (providerEdit != null) {
-                    try {
-                        sources?.configure(providerEdit)
-                    } catch (_: IOException) {
-                        mutableEditor.value = current.copy(original = updated,
-                            saveError = "General settings saved. Check provider storage and retry.")
-                        return@launch
-                    }
-                }
                 mutableEditor.value = null
             } catch (_: IOException) {
-                mutableEditor.value = current.copy(saveError = "Could not save settings. Try again.")
+                mutableEditor.value = current.copy(saveError = prefix + "Could not save settings. Try again.")
             } catch (_: SettingsChangedException) {
-                mutableEditor.value = current.copy(saveError = "Saved settings changed. Close and reopen settings.")
+                mutableEditor.value = current.copy(saveError = prefix + "Saved settings changed. Close and reopen settings.")
             }
         }
     }

@@ -39,15 +39,38 @@ internal class LiveProviders(
     directory: File,
     private val http: AircraftHttp = AircraftHttps(),
     private val config: ProviderConfig = standbyProviders.single { it.provider is Provider.FlyItaly },
+    private val writer: AtomicWriter = AtomicWriter.system,
     private val now: () -> Long = System::currentTimeMillis
 ) : PollAdmission {
-    private val vault = ProviderVault(directory, config.provider.id)
+    private val vault = ProviderVault(directory, config.provider.id, writer)
     private val ledger = AtomicFile(File(directory, config.provider.id + ".attempts"))
     private val mutable = MutableStateFlow(ProviderSetting(config.provider.name, true, fault = "LOADING"))
     val state = mutable.asStateFlow()
 
-    private fun budget(): LiveBudget = if (!ledger.baseFile.exists()) LiveBudget()
-        else DataInputStream(ledger.openRead().buffered()).use { LiveBudget.read(it) }
+    // A failed post-response write must not lose the server deadline on restart.
+    private val hold = AtomicFile(File(directory, config.provider.id + ".hold"))
+
+    private fun budget(): LiveBudget {
+        val counts = if (ledger.hasStoredData()) {
+            DataInputStream(ledger.openRead().buffered()).use { LiveBudget.read(it) }
+        } else LiveBudget()
+        if (hold.hasStoredData()) {
+            DataInputStream(hold.openRead()).use {
+                val deadline = it.readLong()
+                check(deadline > 0 && it.read() == -1)
+                counts.defer(deadline)
+            }
+        }
+        return counts
+    }
+
+    private fun persist(counts: LiveBudget) {
+        ledger.replace(counts::write, writer)
+        if (hold.hasStoredData()) {
+            hold.delete()
+            check(!hold.hasStoredData())
+        }
+    }
 
     private fun unavailable() {
         mutable.update { it.copy(enabled = false, hasKey = false, fault = "KEY UNAVAILABLE · DELETE OR REPLACE", auth = "UNAVAILABLE") }
@@ -57,12 +80,21 @@ internal class LiveProviders(
         mutable.update { it.copy(fault = "QUOTA STORAGE UNAVAILABLE") }
     }
 
-    suspend fun load() = withContext(Dispatchers.IO) {
+    suspend fun load() = withContext(Dispatchers.IO) { restore() }
+
+    @Synchronized
+    private fun restore() {
+        val saved = try { vault.read() } catch (_: Exception) {
+            unavailable()
+            return
+        }
         try {
-            val saved = vault.read()
-            mutable.value = ProviderSetting(config.provider.name, true, saved.enabled, saved.seconds, saved.replacement != null)
-        } catch (_: Exception) { unavailable() }
-        refresh()
+            val counts = budget()
+            if (hold.hasStoredData()) persist(counts)
+            counts.refresh(now())
+            mutable.value = ProviderSetting(config.provider.name, true, saved.enabled, saved.seconds,
+                saved.replacement != null, counts.used)
+        } catch (_: Exception) { blocked() }
     }
 
     @Synchronized
@@ -76,17 +108,18 @@ internal class LiveProviders(
 
     suspend fun refreshLimit() = withContext(Dispatchers.IO) { refresh() }
 
-    suspend fun apply(edit: ProviderEdit) {
-        withContext(Dispatchers.IO) {
+    suspend fun apply(edit: ProviderEdit) = withContext(Dispatchers.IO) {
+        synchronized(this@LiveProviders) {
+            mutable.update { it.copy(enabled = false, fault = "SAVING") }
             try {
                 vault.save(edit)
             } catch (_: Exception) {
                 unavailable()
                 throw IOException()
             }
+            restore()
+            if (state.value.fault != null) throw IOException()
         }
-        load()
-        if (state.value.fault != null) throw IOException()
     }
 
     @Synchronized
@@ -96,7 +129,7 @@ internal class LiveProviders(
         return try {
             val counts = budget()
             val wait = counts.reserve(now(), setting.seconds * 1000L)
-            if (wait == 0L) ledger.replace(counts::write)
+            if (wait == 0L) persist(counts)
             mutable.update { it.copy(used = counts.used) }
             wait
         } catch (_: Exception) {
@@ -109,11 +142,21 @@ internal class LiveProviders(
 
     override suspend fun defer(until: Instant) = withContext(NonCancellable + Dispatchers.IO) {
         synchronized(this@LiveProviders) {
+            var deadline = until.toEpochMilli()
             try {
                 val counts = budget()
-                counts.defer(until.toEpochMilli())
-                ledger.replace(counts::write)
-            } catch (_: Exception) { blocked() }
+                counts.defer(deadline)
+                deadline = counts.next
+                persist(counts)
+            } catch (_: Exception) {
+                blocked()
+                try {
+                    // Preserve the longest hold even if a second defer follows this failure.
+                    hold.replace({ it.writeLong(deadline) })
+                } catch (_: Exception) {
+                    vault.invalidate()
+                }
+            }
         }
     }
 

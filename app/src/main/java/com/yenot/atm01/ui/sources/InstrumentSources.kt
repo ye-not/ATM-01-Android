@@ -100,7 +100,7 @@ internal class InstrumentSources(
 
     suspend fun configure(edit: ProviderEdit) = commands.withLock {
         if (state.value.type == DataSourceType.LIVE && !state.value.syntheticLive) stop()
-        providers?.apply(edit)
+        (providers ?: throw IOException()).apply(edit)
     }
 
     suspend fun execute(command: SourceAction) = commands.withLock {

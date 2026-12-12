@@ -1,11 +1,17 @@
 package com.yenot.atm01.data.live
 
 import android.util.AtomicFile
+import androidx.lifecycle.viewModelScope
 import androidx.test.platform.app.InstrumentationRegistry
 import com.yenot.atm01.core.domain.datasource.*
+import com.yenot.atm01.core.domain.settings.*
 import com.yenot.atm01.core.model.GeoPoint
+import com.yenot.atm01.ui.main.MainScreenState
+import com.yenot.atm01.ui.main.MainScreenViewModel
 import com.yenot.atm01.ui.sources.*
 import java.io.File
+import java.io.IOException
+import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -20,12 +26,143 @@ class OperationalLiveTest {
     private val token = UUID.randomUUID().toString()
     private val query = AircraftQuery(55.0, 37.0, 75000.0)
     private val offline = AircraftHttp { _, _ -> error("Unexpected call") }
-    private fun manager(http: AircraftHttp = offline) = LiveProviders(directory, http,
-        ProviderConfig(Provider.FlyItaly(), PollPolicy(false, 20000, 10000, 500000.0))) { time }
+    private fun manager(http: AircraftHttp = offline, writer: AtomicWriter = AtomicWriter.system) =
+        LiveProviders(directory, http, ProviderConfig(Provider.FlyItaly(), PollPolicy(false, 20000, 10000, 500000.0)),
+            writer) { time }
 
     @After fun cleanup() {
         ProviderVault(directory, "flyitalyadsb").save(ProviderEdit(false, 20, remove = true))
         directory.deleteRecursively()
+    }
+
+    // Simulate finishWrite returning normally without publishing its staged bytes.
+    private val lostRename = AtomicWriter { file, bytes ->
+        val stream = file.startWrite()
+        try {
+            stream.write(bytes)
+            stream.fd.sync()
+        } finally {
+            file.failWrite(stream)
+        }
+    }
+
+    private fun assertBlocked(provider: LiveProviders) {
+        assertNotNull(provider.state.value.fault)
+        assertNull(provider.session())
+        assertFalse(provider.state.value.toString().contains(token))
+    }
+
+    @Test fun unconfirmedReservationNeverReachesTransport() = runBlocking {
+        val seed = manager()
+        seed.apply(ProviderEdit(true, 20, token))
+        assertEquals(0L, seed.reserve())
+        time += 20_000
+        for (writer in listOf(AtomicWriter { _, _ -> throw IOException() }, lostRename)) {
+            var calls = 0
+            val provider = manager(AircraftHttp { _, _ -> calls++; HttpReply(503) }, writer)
+            provider.load()
+            val session = checkNotNull(provider.session())
+            val job = launch { session.live.observeAircraft(query).collect() }
+            try {
+                withTimeout(5000) { provider.state.first { it.fault != null } }
+                assertBlocked(provider)
+                assertTrue(provider.reserve() > 0)
+                assertEquals(0, calls)
+            } finally { job.cancelAndJoin() }
+            assertEquals(1, manager().also { it.load() }.state.value.used)
+        }
+        val recovered = manager()
+        recovered.load()
+        assertEquals(0L, recovered.reserve())
+        assertEquals(2, manager().also { it.load() }.state.value.used)
+    }
+
+    @Test fun failedDeadlineCommitCannotShortenRetryAfterOnReopen() = runBlocking {
+        val seed = manager()
+        seed.apply(ProviderEdit(true, 20, token))
+        assertEquals(0L, seed.reserve())
+        val broken = manager(writer = lostRename)
+        broken.load()
+        broken.defer(Instant.ofEpochMilli(time + 600_000))
+        broken.defer(Instant.ofEpochMilli(time + 30_000))
+        assertBlocked(broken)
+        val stillBroken = manager(writer = lostRename)
+        stillBroken.load()
+        assertBlocked(stillBroken)
+        val recovered = manager()
+        recovered.load()
+        assertEquals(600_000L, recovered.reserve())
+        assertEquals(600_000L, manager().also { it.load() }.reserve())
+        assertEquals(1, recovered.state.value.used)
+    }
+
+    @Test fun failedChangesCannotReactivateOldKey() = runBlocking {
+        val replacement = UUID.randomUUID().toString()
+        val cases = listOf(
+            ProviderEdit(true, 20, replacement) to lostRename,
+            ProviderEdit(false, 20, remove = true) to AtomicWriter { _, _ -> throw IOException() },
+            ProviderEdit(false, 30) to AtomicWriter { file, _ ->
+                // Commit valid but stale data instead of the requested settings.
+                AtomicWriter.system.commit(file, file.readFully())
+            }
+        )
+        for ((edit, writer) in cases) {
+            manager().apply(ProviderEdit(true, 20, token))
+            val provider = manager(writer = writer)
+            provider.load()
+            assertNotNull(provider.session())
+            val failure = runCatching { provider.apply(edit) }.exceptionOrNull()
+            assertTrue(failure is IOException && failure.message == null && failure.cause == null)
+            assertBlocked(provider)
+            val reopened = manager()
+            reopened.load()
+            assertBlocked(reopened)
+            assertTrue(reopened.reserve() > 0)
+            reopened.apply(ProviderEdit(true, 15, replacement))
+            val vault = ProviderVault(directory, "flyitalyadsb")
+            assertTrue(vault.read().replacement == replacement)
+            assertNotNull(manager().also { it.load() }.session())
+            reopened.apply(ProviderEdit(false, 15, remove = true))
+            assertNull(vault.read().replacement)
+            assertNull(manager().also { it.load() }.session())
+        }
+    }
+
+    @Test fun generalSettingsFailureCannotKeepDeletedKeyInUse() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val cancelled = CompletableDeferred<Unit>()
+        val provider = manager(AircraftHttp { _, _ ->
+            started.complete(Unit)
+            try { awaitCancellation() } finally { cancelled.complete(Unit) }
+        })
+        provider.apply(ProviderEdit(true, 20, token))
+        val repository = object : SettingsRepository {
+            override val snapshots = flowOf(SettingsSnapshot(InstrumentSettings(), true))
+            override suspend fun update(transform: (InstrumentSettings) -> InstrumentSettings) = throw IOException()
+            override suspend fun resetToDefaults() = error("unused")
+        }
+        val model = withContext(Dispatchers.Main) {
+            MainScreenViewModel(MainScreenState(), repository, providers = provider, readRecording = { error("unused") })
+        }
+        try {
+            withTimeout(5000) {
+                model.settingsAvailable.first { it }
+                model.controlSource(SourceAction.LaunchLive)
+                started.await()
+                withContext(Dispatchers.Main) {
+                    model.openSettings()
+                    model.applySettings(ProviderEdit(false, 20, remove = true))
+                }
+                val result = model.editor.first { it?.saveError != null }
+                assertTrue(result?.saveError?.startsWith("Provider saved.") == true)
+                assertTrue(cancelled.isCompleted)
+                assertNull(model.sourceControls.value.type)
+                val reopened = manager()
+                reopened.load()
+                assertFalse(reopened.state.value.hasKey)
+                assertNull(reopened.session())
+            }
+        } finally { model.viewModelScope.cancel() }
     }
 
     @Test fun savedReplacedDeletedAndDamaged() = runBlocking {
