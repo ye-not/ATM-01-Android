@@ -19,6 +19,8 @@ import com.yenot.atm01.core.domain.geo.SphericalGeodesy
 import com.yenot.atm01.core.domain.radar.sampleRadarMotion
 import com.yenot.atm01.core.domain.settings.ObservationCenter
 import com.yenot.atm01.core.domain.tracking.TrackState
+import com.yenot.atm01.core.domain.tracking.TrackingClock
+import com.yenot.atm01.core.domain.tracking.TrackKey
 import com.yenot.atm01.core.model.Aircraft
 import com.yenot.atm01.data.settings.DataStoreSettingsRepository
 import com.yenot.atm01.ui.main.MainScreenViewModel
@@ -54,6 +56,21 @@ class FlyItalySmokeTest {
     @Volatile private var deadline = Long.MAX_VALUE
     @Volatile private var halted = false
     private val verified = CompletableDeferred<Unit>()
+
+    @Test
+    fun compareTrackingClockWithAndroid() {
+        val clock = TrackingClock.system()
+        val start = clock.now()
+        SystemClock.sleep(250)
+        val current = clock.now()
+        val wall = System.currentTimeMillis()
+        val projected = start.utc.plus(current.elapsed.minus(start.elapsed))
+        val delta = maxOf(abs(current.utc.toEpochMilli() - wall), abs(projected.toEpochMilli() - wall))
+        instrumentation.sendStatus(0, android.os.Bundle().apply {
+            putString("clockCheck", "device=$wall tracking=${current.utc} projected=$projected maxDeltaMs=$delta")
+        })
+        check(delta <= 2000)
+    }
 
     private fun record(data: List<Aircraft>) {
         peak = maxOf(peak, data.distinctBy { it.identity.id }.size)
@@ -111,6 +128,7 @@ class FlyItalySmokeTest {
                 if (attempts > 0) verified.await()
                 val start = SystemClock.elapsedRealtime()
                 if (halted || attempts >= limit || start >= deadline) awaitCancellation()
+                if (attempts == 0) deadline = start + 300000L
                 attempts++
                 status = null
                 val result = withTimeoutOrNull(minOf(12000L, deadline - start)) {
@@ -120,7 +138,15 @@ class FlyItalySmokeTest {
                 val list = (result as? DataSourceEvent.Snapshot)?.data?.aircraft
                 val error = (result as? DataSourceEvent.Failure)?.error?.type
                 if (list != null) {
-                    if (attempts == 1) deadline = end + 300000L
+                    val received = result.data.receivedAt
+                    val times = list.mapNotNull { it.position?.updatedAt }
+                    val contacts = list.mapNotNull { it.lastSeenAt }
+                    fun ages(values: List<Instant>): String {
+                        val ms = values.map { received.toEpochMilli() - it.toEpochMilli() }
+                        return "${ms.minOrNull()}..${ms.maxOrNull()}"
+                    }
+                    report.appendText("utc=$received tracker=${model.state.value.sourceMotionTime?.invoke()?.now} " +
+                        "posMs=${ages(times)} contactMs=${ages(contacts)} firstFix=${times.minOrNull()} lastFix=${times.maxOrNull()}\n")
                     record(list)
                     successes++
                     failures = 0
@@ -155,6 +181,14 @@ class FlyItalySmokeTest {
         var selected = false
         var diagnostics = false
         var peakTracks = 0
+        val accepted = mutableSetOf<TrackKey>()
+        var checked = 0L
+        fun captureDiagnostics() {
+            compose.onNodeWithText("DIAG").performClick()
+            compose.waitForIdle()
+            picture("fly-diagnostics")
+            compose.onNodeWithText("BACK").performClick()
+        }
         var previous = radar.airspace.targets.keys
         var disappeared = 0
         var extrapolation = false
@@ -169,7 +203,14 @@ class FlyItalySmokeTest {
                 continue
             }
             started = true
+            // The provider publishes its counters before the tracker receives the same snapshot.
+            if (stats.successes > checked) delay(700)
             val frame = radar.airspace
+            accepted.addAll(frame.targets.keys)
+            if (stats.successes != checked) {
+                checked = stats.successes
+                report.appendText("success=$checked tracked=${frame.targets.size} accepted=${accepted.size}\n")
+            }
             peakTracks = maxOf(peakTracks, frame.targets.size)
             disappeared += (previous - frame.targets.keys).size
             previous = frame.targets.keys
@@ -181,20 +222,25 @@ class FlyItalySmokeTest {
                 sample != null && sample.observed != sample.displayed
             }
             if (stats.successes > 0 && !verified.isCompleted) {
-                delay(700)
                 picture("fly-radar")
                 val symbols = compose.onAllNodesWithTag("aircraftSymbols").fetchSemanticsNodes().isNotEmpty()
                 report.appendText("initialTracks=${frame.targets.size} symbols=$symbols\n")
                 if ((stats.count ?: 0) > 0 && frame.targets.isEmpty()) {
+                    halted = true
+                    captureDiagnostics()
                     report.appendText("stopped: nonempty response with no accepted tracks\n")
                     break
                 }
                 verified.complete(Unit)
             }
-            if (halted) break
+            if (halted || ((stats.count ?: 0) > 0 && frame.targets.isEmpty() && stats.streak == 0)) {
+                halted = true
+                if (!diagnostics) captureDiagnostics()
+                break
+            }
             if (!selected && stats.successes >= 2) {
                 val key = frame.targets.entries.firstOrNull {
-                    it.value.positionObservation?.motion?.onGround != true && it.value.positionObservation != null
+                    it.value.positionObservation != null && it.value.state == TrackState.CURRENT
                 }?.key
                 if (key != null) {
                     command(ControlCommand.Radar.SelectTrack(key))
@@ -208,15 +254,15 @@ class FlyItalySmokeTest {
             }
             if (!diagnostics && stats.successes >= 3) {
                 if (frame.targets.isNotEmpty()) picture("fly-radar")
-                compose.onNodeWithText("DIAG").performClick()
-                delay(700)
-                picture("fly-diagnostics")
-                compose.onNodeWithText("BACK").performClick()
+                for (tag in listOf("aircraftSymbols", "aircraftTags", "aircraftVectors", "aircraftTrails")) {
+                    report.appendText("$tag=${compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()}\n")
+                }
+                captureDiagnostics()
                 diagnostics = true
             }
             if (stats.successes >= 4 && selected && radar.followEnabled) command(ControlCommand.Radar.Recenter)
         }
-        report.appendText("peakTracks=$peakTracks disappeared=$disappeared stages=$stages trail=$trail extrapolated=$extrapolation\n")
+        report.appendText("peakTracks=$peakTracks accepted=${accepted.size} disappeared=$disappeared stages=$stages trail=$trail extrapolated=$extrapolation\n")
     }
 
     @Test
