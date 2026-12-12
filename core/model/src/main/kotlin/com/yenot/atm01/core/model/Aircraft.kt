@@ -13,7 +13,10 @@ data class Aircraft(
     val lastSeenAt: Instant? = null,
     val receivedAt: Instant,
     /** Original provider inside a composite source. */
-    val providerId: String? = null
+    val providerId: String? = null,
+    val nonIcao: Boolean? = null,
+    val adsb: Boolean? = null,
+    val mlat: Boolean? = null
 ) {
     init {
         require(sourceId.isNotBlank())
