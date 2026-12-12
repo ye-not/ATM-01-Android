@@ -70,7 +70,8 @@ open class MainActivity : ComponentActivity() {
     protected open fun createMainScreenModel(): MainScreenViewModel {
         val recordings = applicationContext.assets
         return MainScreenViewModel(MainScreenState(), DataStoreSettingsRepository(applicationContext),
-            liveEntry = com.yenot.atm01.data.live.liveEntry(applicationContext),
+            liveEntry = com.yenot.atm01.data.live.liveEntry(),
+            providers = com.yenot.atm01.data.live.LiveProviders(applicationContext.noBackupFilesDir),
             readRecording = { entry ->
                 withContext(Dispatchers.IO) {
                     recordings.open(entry.asset).bufferedReader(Charsets.UTF_8).use(ReplayRecording::read)
@@ -113,7 +114,8 @@ open class MainActivity : ComponentActivity() {
                 val editor by viewModel.editor.collectAsStateWithLifecycle()
                 val settingsAvailable by viewModel.settingsAvailable.collectAsStateWithLifecycle()
                 val settingsHealth by viewModel.settingsHealth.collectAsStateWithLifecycle()
-                val sourceControls by viewModel.sourceControls.collectAsStateWithLifecycle()
+                val provider = viewModel.providers?.state?.collectAsStateWithLifecycle()?.value
+                val sourceControls = viewModel.sourceControls.collectAsStateWithLifecycle().value.copy(provider = provider)
                 val network by networkUpdates.collectAsStateWithLifecycle(initialValue = NetworkDiagnostics())
                 var diagnosticsOpen by rememberSaveable { mutableStateOf(false) }
                 Scaffold(
@@ -129,7 +131,7 @@ open class MainActivity : ComponentActivity() {
                     if (openEditor != null) {
                         SettingsScreen(
                             openEditor, settingsAvailable, viewModel::editSettings,
-                            viewModel::applySettings, viewModel::closeSettings, contentModifier
+                            viewModel::applySettings, viewModel::closeSettings, contentModifier, provider
                         )
                     } else if (diagnosticsOpen) {
                         DiagnosticsScreen(

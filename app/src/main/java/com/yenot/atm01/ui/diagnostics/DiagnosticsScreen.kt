@@ -112,9 +112,9 @@ internal fun DiagnosticsScreen(
                 verticalArrangement = Arrangement.spacedBy(AtmDimensions.SpaceMd)
             ) {
                 if (sourceControls != null) {
-                    if (sourceControls.live.enabled > 0) LivePanel(sourceControls.live, sourceControls.syntheticLive)
+                    if (sourceControls.live.enabled > 0) LivePanel(sourceControls.live, sourceControls.syntheticLive, sourceControls.provider)
                     SourceControls(sourceControls, onSourceAction)
-                    if (sourceControls.live.enabled == 0) LivePanel(sourceControls.live, sourceControls.syntheticLive)
+                    if (sourceControls.live.enabled == 0) LivePanel(sourceControls.live, sourceControls.syntheticLive, sourceControls.provider)
                 }
                 for (row in groups.chunked(columns)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(AtmDimensions.SpaceMd)) {

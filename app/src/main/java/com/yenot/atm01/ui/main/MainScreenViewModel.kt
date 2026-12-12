@@ -31,7 +31,7 @@ import com.yenot.atm01.ui.settings.SettingsDraft
 import com.yenot.atm01.ui.settings.SettingsEditorState
 import com.yenot.atm01.ui.diagnostics.SettingsReadHealth
 import java.io.IOException
-import com.yenot.atm01.data.live.LiveEntry
+import com.yenot.atm01.data.live.*
 import com.yenot.atm01.core.domain.datasource.AircraftQuery
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -48,6 +48,7 @@ class MainScreenViewModel internal constructor(
     airspace: StateFlow<AirspaceSnapshot>? = null,
     val motionTime: (() -> TrackingPredictionTime)? = null,
     liveEntry: LiveEntry? = null,
+    internal val providers: LiveProviders? = null,
     readRecording: (suspend (BuiltInRecording) -> ReplayRecording)? = null
 ) : ViewModel() {
 
@@ -73,7 +74,7 @@ class MainScreenViewModel internal constructor(
             val center = it.radar.navigation.center
             AircraftQuery(center.latitudeDegrees, center.longitudeDegrees, it.radar.rangeMeters)
         }.distinctUntilChanged()
-        InstrumentSources(viewModelScope, loader, { state.value.radar.navigation.reference }, liveEntry, queries) { frame ->
+        InstrumentSources(viewModelScope, loader, { state.value.radar.navigation.reference }, liveEntry, queries, providers) { frame ->
             radarStateMutex.withLock {
                 val current = mutableState.value
                 val radar = current.radar.withAirspace(frame.airspace)
@@ -97,6 +98,13 @@ class MainScreenViewModel internal constructor(
     private var zoomChangedBeforeStartupRange = false
 
     init {
+        if (providers != null) viewModelScope.launch {
+            providers.load()
+            while (true) {
+                kotlinx.coroutines.delay(60_000)
+                if (providers.state.value.used > 0) providers.refreshLimit()
+            }
+        }
         if (airspace != null) {
             viewModelScope.launch {
                 airspace.collect { updateAirspace(it) }
@@ -214,7 +222,7 @@ class MainScreenViewModel internal constructor(
         if (!current.saving) mutableEditor.value = current.copy(draft = transform(draft), saveError = null)
     }
 
-    internal fun applySettings() {
+    internal fun applySettings(providerEdit: ProviderEdit? = null) {
         val repository = settingsRepository ?: return
         val current = mutableEditor.value ?: return
         val original = current.original ?: return
@@ -227,6 +235,15 @@ class MainScreenViewModel internal constructor(
                 repository.update { stored ->
                     if (stored != original) throw SettingsChangedException()
                     updated
+                }
+                if (providerEdit != null) {
+                    try {
+                        sources?.configure(providerEdit)
+                    } catch (_: IOException) {
+                        mutableEditor.value = current.copy(original = updated,
+                            saveError = "General settings saved. Check provider storage and retry.")
+                        return@launch
+                    }
                 }
                 mutableEditor.value = null
             } catch (_: IOException) {

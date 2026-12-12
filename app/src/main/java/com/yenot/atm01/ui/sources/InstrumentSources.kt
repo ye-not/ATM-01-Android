@@ -6,7 +6,7 @@ import com.yenot.atm01.core.domain.datasource.LiveDiagnostics
 import com.yenot.atm01.core.domain.datasource.ProviderStats
 import com.yenot.atm01.data.live.standbyProviders
 import kotlinx.coroutines.flow.Flow
-import com.yenot.atm01.data.live.LiveEntry
+import com.yenot.atm01.data.live.*
 import com.yenot.atm01.core.domain.datasource.DataSourceType
 import com.yenot.atm01.core.domain.replay.ReplayRecording
 import com.yenot.atm01.core.domain.replay.ReplaySession
@@ -39,6 +39,7 @@ internal enum class BuiltInRecording(val asset: String, val label: String) {
 
 internal sealed interface SourceAction {
     data object LaunchLive : SourceAction
+    data object Auxiliary : SourceAction
     class StartLive(val session: LivePolling, val queries: Flow<AircraftQuery>, val synthetic: Boolean = false) : SourceAction
     data class StartSimulator(val scenario: SimulatorScenario, val count: Int) : SourceAction
     data class StartReplay(val recording: BuiltInRecording) : SourceAction
@@ -56,6 +57,7 @@ private val standby = LiveDiagnostics(standbyProviders.map {
 
 internal data class SourceControlsState(
     val live: LiveDiagnostics = standby,
+    val provider: ProviderSetting? = null,
     val liveButton: String? = null,
     val syntheticLive: Boolean = false,
     val type: DataSourceType? = null,
@@ -83,6 +85,7 @@ internal class InstrumentSources(
     private val reference: () -> GeoPoint,
     private val entry: LiveEntry? = null,
     private val queries: Flow<AircraftQuery>? = null,
+    private val providers: LiveProviders? = null,
     private val showFrame: suspend (InstrumentFrame) -> Unit
 ) {
     private val policy = TrackingPolicy(Duration.ofSeconds(10), Duration.ofSeconds(20), Duration.ofSeconds(40), 1000)
@@ -95,8 +98,16 @@ internal class InstrumentSources(
     private var replay: ReplaySession? = null
     private var observer: Job? = null
 
+    suspend fun configure(edit: ProviderEdit) = commands.withLock {
+        if (state.value.type == DataSourceType.LIVE && !state.value.syntheticLive) stop()
+        providers?.apply(edit)
+    }
+
     suspend fun execute(command: SourceAction) = commands.withLock {
         val action = if (command == SourceAction.LaunchLive) {
+            val session = providers?.session() ?: return@withLock
+            SourceAction.StartLive(session, checkNotNull(queries))
+        } else if (command == SourceAction.Auxiliary) {
             val launch = entry ?: return@withLock
             val session = launch.create()
             if (session == null) {
@@ -106,7 +117,7 @@ internal class InstrumentSources(
             SourceAction.StartLive(session, checkNotNull(queries), launch.synthetic)
         } else command
         when (action) {
-            SourceAction.LaunchLive -> Unit
+            SourceAction.LaunchLive, SourceAction.Auxiliary -> Unit
             is SourceAction.StartLive -> {
                 stop()
                 val session = action.session

@@ -27,7 +27,8 @@ internal fun InstrumentHeader(
     source: IndicatorStatus,
     modifier: Modifier = Modifier,
     onSettings: (() -> Unit)? = null,
-    onDiagnostics: (() -> Unit)? = null
+    onDiagnostics: (() -> Unit)? = null,
+    credit: Boolean = false
 ) {
     FlowRow(
         modifier = modifier.fillMaxWidth().instrumentBar(),
@@ -38,6 +39,7 @@ internal fun InstrumentHeader(
         Text(stringResource(R.string.app_name), color = AtmColors.Primary, style = AtmTypography.InstrumentTitle)
         Text(stringResource(source.label), color = source.tone.color, style = AtmTypography.InstrumentTitle)
         UtcClock()
+        if (credit) com.yenot.atm01.ui.settings.FlightCredit()
         if (onSettings != null || onDiagnostics != null) {
             Row {
                 if (onSettings != null) {

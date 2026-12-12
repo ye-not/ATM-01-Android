@@ -79,12 +79,19 @@ class PollGate(internal val clock: TrackingClock = TrackingClock.system()) {
     internal var retry = 0L
 }
 
+/** Optional durable admission for metered transports. Positive values defer the attempt. */
+interface PollAdmission {
+    suspend fun reserve(): Long
+    suspend fun defer(until: Instant)
+}
+
 /** One instance per provider per session. Deadlines survive query cancellation. */
 class PollingSource(
     private val source: AircraftDataSource,
     private val policy: PollPolicy,
     clock: TrackingClock = TrackingClock.system(),
-    private val gate: PollGate = PollGate(clock)
+    private val gate: PollGate = PollGate(clock),
+    private val admission: PollAdmission? = null
 ) : AircraftDataSource {
     override val info = source.info
     private val health = MutableStateFlow(DataSourceStatus(info.id))
@@ -113,6 +120,13 @@ class PollingSource(
                     continue
                 }
                 currentCoroutineContext().ensureActive()
+                val hold = admission?.reserve() ?: 0L
+                if (hold > 0) {
+                    statistics.value = stats.value.copy(next = time.utc.plusMillis(hold))
+                    delay(minOf(hold, 60_000L))
+                    continue
+                }
+                currentCoroutineContext().ensureActive()
                 val start = time.elapsed.toMillis()
                 attempted = true
                 gate.earliest = start + policy.minimumMs
@@ -136,6 +150,7 @@ class PollingSource(
                 val serverWait = error?.retryAfter?.let { Duration.between(end.utc, it).toMillis() } ?: 0L
                 val pause = maxOf(interval, serverWait)
                 gate.retry = if (error == null) 0 else elapsed + pause
+                if (error != null) admission?.defer(end.utc.plusMillis(pause))
                 due = maxOf(gate.earliest, gate.retry, start + policy.intervalMs)
                 val updated = previous.copy(
                     busy = false, succeeded = snapshot?.receivedAt ?: previous.succeeded,

@@ -27,6 +27,8 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import com.yenot.atm01.data.live.*
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -62,10 +64,12 @@ internal fun SettingsScreen(
     editor: SettingsEditorState,
     available: Boolean,
     onEdit: ((SettingsDraft) -> SettingsDraft) -> Unit,
-    onApply: () -> Unit,
+    onApply: (ProviderEdit?) -> Unit,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    provider: ProviderSetting? = null
 ) {
+    var edit by remember { mutableStateOf<ProviderEdit?>(null) }
     val draft = editor.draft
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -96,6 +100,7 @@ internal fun SettingsScreen(
                             RadarPresentation(draft, enabled, onEdit)
                         }
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(AtmDimensions.SpaceMd)) {
+                            if (provider != null) DataSources(provider, edit, enabled) { edit = it }
                             DisplayUnits(draft, enabled, onEdit)
                             SystemSettings(draft, enabled, onEdit)
                             DataStorage(draft, enabled, onEdit)
@@ -105,6 +110,7 @@ internal fun SettingsScreen(
                     Column(scroll, verticalArrangement = Arrangement.spacedBy(AtmDimensions.SpaceMd)) {
                         RadarConfiguration(draft, enabled, onEdit)
                         RadarPresentation(draft, enabled, onEdit)
+                        if (provider != null) DataSources(provider, edit, enabled) { edit = it }
                         DisplayUnits(draft, enabled, onEdit)
                         SystemSettings(draft, enabled, onEdit)
                         DataStorage(draft, enabled, onEdit)
@@ -118,7 +124,7 @@ internal fun SettingsScreen(
                 onClick = {
                     focus.clearFocus()
                     keyboard?.hide()
-                    onApply()
+                    onApply(edit)
                 },
                 enabled = available && draft != null && !editor.saving &&
                     draft.coordinateError == null && draft.historyError == null && draft.altitudeError == null
@@ -141,6 +147,7 @@ internal fun SettingsScreen(
             text = { Text("This changes the draft. Select APPLY to save the defaults.") },
             confirmButton = {
                 TextButton(onClick = {
+                    if (provider != null) edit = ProviderEdit(false, 20)
                     onEdit { SettingsDraft(InstrumentSettings()) }
                     confirmReset = false
                 }) { Text("RESET") }
@@ -256,7 +263,7 @@ private fun DataStorage(draft: SettingsDraft, enabled: Boolean, onEdit: ((Settin
 }
 
 @Composable
-private fun Section(title: String, content: @Composable () -> Unit) {
+internal fun Section(title: String, content: @Composable () -> Unit) {
     Column(
         Modifier.fillMaxWidth().background(AtmColors.Panel)
             .border(AtmDimensions.BorderWidth, AtmColors.Border).padding(AtmDimensions.SpaceMd),
@@ -288,7 +295,7 @@ private fun SignedDecimalField(name: String, value: String, enabled: Boolean, in
 }
 
 @Composable
-private fun <T> SettingChoice(
+internal fun <T> SettingChoice(
     name: String, value: T, options: List<T>, enabled: Boolean, label: (T) -> String, onChange: (T) -> Unit
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
@@ -312,7 +319,7 @@ private fun <T> SettingChoice(
 }
 
 @Composable
-private fun SettingSwitch(name: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
+internal fun SettingSwitch(name: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
     Row(
         Modifier.fillMaxWidth().toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange),
         verticalAlignment = Alignment.CenterVertically

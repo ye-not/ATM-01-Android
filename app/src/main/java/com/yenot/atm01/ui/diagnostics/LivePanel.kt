@@ -15,12 +15,13 @@ import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import com.yenot.atm01.data.live.*
 
 private val utc = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.ROOT).withZone(ZoneOffset.UTC)
 private fun Instant?.stamp() = this?.let(utc::format) ?: "—"
 
 @Composable
-internal fun LivePanel(live: LiveDiagnostics, synthetic: Boolean = false) {
+internal fun LivePanel(live: LiveDiagnostics, synthetic: Boolean = false, config: ProviderSetting? = null) {
     val color = when {
         live.enabled == 0 -> AtmColors.TextSecondary
         live.working == live.enabled -> AtmColors.Active
@@ -28,14 +29,15 @@ internal fun LivePanel(live: LiveDiagnostics, synthetic: Boolean = false) {
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val title = if (synthetic) "LIVE · TEST DATA" else "LIVE"
-        Text("$title / ${live.state}    ENABLED ${live.enabled}    WORKING ${live.working}    TARGETS ${live.targets}",
+        val status = if (!synthetic && live.enabled > 0 && config?.pause != null) "PAUSED" else live.state.name
+        Text("$title / $status    IN SESSION ${live.enabled}    WORKING ${live.working}    TARGETS ${live.targets}",
             style = AtmTypography.InstrumentTitle, color = color)
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val columns = if (maxWidth >= 810.dp) 3 else if (maxWidth >= 540.dp) 2 else 1
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (line in live.providers.chunked(columns)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for (provider in line) ProviderCard(provider, Modifier.weight(1f))
+                        for (provider in line) ProviderCard(provider, Modifier.weight(1f), config?.takeIf { !synthetic && it.name == provider.name })
                     }
                 }
             }
@@ -46,8 +48,10 @@ internal fun LivePanel(live: LiveDiagnostics, synthetic: Boolean = false) {
 }
 
 @Composable
-private fun ProviderCard(p: ProviderStats, modifier: Modifier) {
+private fun ProviderCard(p: ProviderStats, modifier: Modifier, config: ProviderSetting?) {
     val (label, color) = when {
+        config?.pause != null -> "PAUSED" to AtmColors.Caution
+        !p.enabled && config?.enabled == true -> "READY" to AtmColors.Active
         !p.enabled -> "OFF" to AtmColors.TextInactive
         p.busy -> "REQUESTING" to AtmColors.Caution
         p.streak > 0 -> "RETRY" to AtmColors.Warning
@@ -60,6 +64,13 @@ private fun ProviderCard(p: ProviderStats, modifier: Modifier) {
             Text(p.name, color = AtmColors.TextPrimary, style = AtmTypography.InstrumentTitle)
             Text(label, color = color, style = AtmTypography.InstrumentTitle)
         }
+        if (config != null) {
+            Metric("Key", if (config.hasKey) "SAVED" else "NONE")
+            Metric("Authorization", if (config.hasKey) config.auth else "—")
+            Metric("Configured", "${if (config.enabled) "ON" else "OFF"} · ${config.seconds} s")
+            Metric("Local attempts / limit", "${config.used} / $LOCAL_LIMIT")
+            config.pause?.let { Text(it, color = AtmColors.Caution, style = AtmTypography.Status) }
+        }
         if (!p.enabled) return@Column
         Metric("Last request", p.attempted.stamp())
         Metric("Last success", p.succeeded.stamp())
@@ -69,7 +80,7 @@ private fun ProviderCard(p: ProviderStats, modifier: Modifier) {
         Metric("Error streak", p.streak.toString())
         Metric("Last error", p.httpCode?.let { "HTTP $it" } ?: p.error?.name ?: "—")
         Metric("Interval", String.format(Locale.ROOT, "%.1f s", p.intervalMs / 1000.0))
-        Metric("Next attempt", p.next.stamp())
+        Metric("Next attempt", if (config?.pause != null) "—" else p.next.stamp())
         Metric("Radius", p.requested?.let {
             String.format(Locale.ROOT, "%.1f NM", it.radiusMeters / 1852) + if (p.partial) " · PARTIAL" else ""
         } ?: "—", p.partial)

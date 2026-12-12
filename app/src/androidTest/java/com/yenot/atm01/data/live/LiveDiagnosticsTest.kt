@@ -8,6 +8,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.runtime.mutableStateOf
+import androidx.test.espresso.Espresso.onView
+import androidx.test.espresso.matcher.ViewMatchers.isAssignableFrom
+import android.widget.EditText
+import android.view.WindowManager
+import com.yenot.atm01.ui.settings.DataSources
 import androidx.test.platform.app.InstrumentationRegistry
 import com.yenot.atm01.core.designsystem.theme.AtmTheme
 import com.yenot.atm01.core.domain.datasource.*
@@ -31,6 +38,82 @@ import org.junit.Test
 
 class LiveDiagnosticsTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun keyEntryIsSecureAndOnlyChangesTheDraft() {
+        val token = UUID.randomUUID().toString()
+        val draft = mutableStateOf<ProviderEdit?>(null)
+        val saved = ProviderSetting("FlyItalyADSB", available = true)
+        compose.setContent {
+            AtmTheme { DataSources(saved, draft.value, true) { draft.value = it } }
+        }
+        compose.onNodeWithText("ENTER KEY").performClick()
+        onView(isAssignableFrom(EditText::class.java)).check { view, _ ->
+            val field = view as EditText
+            val flags = (field.rootView.layoutParams as WindowManager.LayoutParams).flags
+            assertTrue(flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+            assertFalse(field.isSaveEnabled)
+            assertNotNull(field.transformationMethod)
+            field.setText(token)
+        }
+        compose.onNodeWithText("USE KEY").performClick()
+        compose.runOnIdle {
+            assertTrue(draft.value?.replacement == token)
+            assertFalse(saved.hasKey)
+        }
+        compose.onNodeWithText("DELETE KEY").performClick()
+        compose.runOnIdle { assertTrue(draft.value?.remove == true && draft.value?.replacement == null) }
+    }
+
+    @Test
+    fun localLimitShownWithTransportStopped() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val directory = File(compose.activity.noBackupFilesDir, UUID.randomUUID().toString()).apply { mkdirs() }
+        val time = System.currentTimeMillis()
+        val budget = LiveBudget()
+        repeat(LOCAL_LIMIT - 1) { budget.reserve(time - (LOCAL_LIMIT - it) * 10000L, 10000) }
+        android.util.AtomicFile(File(directory, "flyitalyadsb.attempts")).replace(budget::write)
+        val key = UUID.randomUUID().toString()
+        val config = ProviderConfig(Provider.FlyItaly(), PollPolicy(false, 20000, 10000, 500000.0))
+        var calls = 0
+        val providers = LiveProviders(directory, AircraftHttp { _, _ ->
+            calls++
+            HttpReply(429, retryAfter = "120")
+        }, config) { time }
+        val owner = InstrumentSources(scope, { error("unused") }, { GeoPoint(55.0, 37.0) },
+            queries = MutableStateFlow(AircraftQuery(55.0, 37.0, 75000.0)), providers = providers) {}
+        try {
+            owner.configure(ProviderEdit(true, 20, key))
+            owner.execute(SourceAction.LaunchLive)
+            val activity = compose.activity
+            compose.setContent {
+                AtmTheme {
+                    DiagnosticsScreen("TEST · LOCAL TRANSPORT", 4, NetworkDiagnostics(), SettingsReadHealth.LOADING,
+                        SystemUiState(sourceName = "LIVE"), { readDeviceDiagnostics(activity) }, {}, Modifier.safeDrawingPadding(),
+                        sourceControls = owner.controls.collectAsState().value.copy(provider = providers.state.collectAsState().value))
+                }
+            }
+            compose.waitUntil(5000) { owner.controls.value.live.providers.last().httpCode == 429 }
+            compose.onNodeWithText("LOCAL LIMIT REACHED").assertIsDisplayed()
+            compose.onNodeWithText("HTTP 429").assertIsDisplayed()
+            compose.onNodeWithText(key, substring = true).assertDoesNotExist()
+            assertEquals(1, calls)
+            if (InstrumentationRegistry.getArguments().getString("captureLimit") == "true") {
+                val bitmap = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
+                File(activity.filesDir, "local-limit.png").outputStream().use {
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+                }
+            }
+            assertTrue(providers.reserve() > 0)
+            assertNull(providers.session())
+        } finally {
+            owner.execute(SourceAction.Stop)
+            scope.cancel()
+            ProviderVault(directory, config.provider.id).save(ProviderEdit(false, 20, remove = true))
+            directory.deleteRecursively()
+        }
+        Unit
+    }
 
     @Test
     fun retryHeaderSupportsSecondsDateAndInvalidValues() = runBlocking {

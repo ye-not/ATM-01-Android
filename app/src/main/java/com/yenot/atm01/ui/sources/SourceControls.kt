@@ -71,8 +71,11 @@ internal fun SourceControls(state: SourceControlsState, onAction: (SourceAction)
             } else {
                 SourceButton("START SIMULATOR") { onAction(SourceAction.StartSimulator(scenario, count)) }
             }
-            SourceButton(state.liveButton ?: "START LIVE", enabled = state.liveButton != null && state.type != DataSourceType.LIVE) {
+            SourceButton("START LIVE", enabled = state.provider != null && state.provider.reason == null && state.type != DataSourceType.LIVE) {
                 onAction(SourceAction.LaunchLive)
+            }
+            state.liveButton?.let { label ->
+                SourceButton(label, enabled = state.type != DataSourceType.LIVE) { onAction(SourceAction.Auxiliary) }
             }
             if (state.type != null) {
                 SourceButton("STOP") { onAction(SourceAction.Stop) }
@@ -96,6 +99,9 @@ internal fun SourceControls(state: SourceControlsState, onAction: (SourceAction)
                 positionLabel(state.positionMillis), Modifier.testTag("simulator-position"),
                 color = AtmColors.TextPrimary, style = AtmTypography.InstrumentData
             )
+        }
+        if (state.type != DataSourceType.LIVE) state.provider?.reason?.let {
+            Text("LIVE OFF · $it   /   SETTINGS → DATA SOURCES", color = AtmColors.Caution, style = AtmTypography.InstrumentLabel)
         }
         state.error?.let { Text(it, color = AtmColors.Warning, style = AtmTypography.InstrumentLabel) }
     }

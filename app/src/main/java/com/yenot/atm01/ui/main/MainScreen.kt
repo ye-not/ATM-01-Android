@@ -50,6 +50,7 @@ fun MainScreen(
         Column(Modifier.fillMaxSize()) {
             InstrumentHeader(
                 source = indicators.header,
+                credit = state.system.sourceName == "LIVE" && !testData,
                 modifier = Modifier.padding(
                     start = AtmDimensions.SpaceMd,
                     end = AtmDimensions.SpaceMd,

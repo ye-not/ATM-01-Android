@@ -145,20 +145,28 @@ internal class ProviderConfig(
 ) {
     private val gate = PollGate()
 
-    fun source(trialKey: (() -> String?)? = null): PollingSource {
+    fun operational(seconds: Int, admission: PollAdmission, http: AircraftHttp, credential: () -> String?): PollingSource {
+        require(provider is Provider.FlyItaly && seconds in pollSeconds)
+        val interval = seconds * 1000L
+        return PollingSource(LiveAdapter(provider, credential, http),
+            policy.copy(enabled = true, minimumMs = interval, intervalMs = interval, radiusUnitMeters = 1000.0),
+            gate = gate, admission = admission)
+    }
+
+    fun source(): PollingSource {
         val unit = if (provider is Provider.FlyItaly) 1000.0 else 1852.0
         val limit = if (provider is Provider.FlyItaly) provider.plan.maxKm?.times(unit) else 250 * unit
         val effective = policy.copy(radiusUnitMeters = unit,
-            enabled = policy.enabled || trialKey != null, singleAttempt = trialKey != null,
+            enabled = false,
             maxRadiusMeters = minOf(policy.maxRadiusMeters, limit ?: policy.maxRadiusMeters))
-        return PollingSource(LiveAdapter(provider, trialKey ?: key, AircraftHttps(connectMs, readMs)), effective, gate = gate)
+        return PollingSource(LiveAdapter(provider, key, AircraftHttps(connectMs, readMs)), effective, gate = gate)
     }
 }
 
 internal val standbyProviders = listOf(
     ProviderConfig(Provider.AdsbFi, PollPolicy(false, 5000, 1000, 463000.0)),
     ProviderConfig(Provider.AdsbLol, PollPolicy(false, 180000, 180000, 463000.0, maxBackoffMs = 900000)),
-    ProviderConfig(Provider.FlyItaly(), PollPolicy(false, 10000, 2000, 500000.0))
+    ProviderConfig(Provider.FlyItaly(), PollPolicy(false, 20000, 10000, 500000.0))
 )
 
 internal class LiveEntry(val label: String, val synthetic: Boolean, val create: suspend () -> LivePolling?)
