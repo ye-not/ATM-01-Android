@@ -141,4 +141,45 @@ class LivePollingTest {
         assertEquals(1, broken.stats.value.streak)
         job.cancelAndJoin()
     }
+
+    @Test
+    fun recreatedSessionHonorsRetryAfterAndSingleAttemptLimit() = runTest(scheduler) {
+        val gate = PollGate(clock)
+        val fake = Fake("trial") {
+            if (it == 1) DataSourceError(DataSourceErrorType.RATE_LIMIT, occurredAt = clock.now().utc,
+                retryAfter = Instant.ofEpochSecond(30)) else null
+        }
+        fun session() = PollingSource(fake, policy.copy(singleAttempt = true), gate = gate)
+        session().observeAircraft(query).first()
+        val second = session()
+        val job = launch { second.observeAircraft(query).collect() }
+        advanceTimeBy(60000)
+        job.cancelAndJoin()
+        assertEquals(listOf(0L, 30000L), fake.starts)
+        assertEquals(1L, second.stats.value.successes)
+        assertEquals(0L, second.stats.value.failures)
+        assertNull(second.stats.value.next)
+    }
+
+    @Test
+    fun obsoleteCompletionDuringRapidPanCannotPublish() = runTest(scheduler) {
+        val fake = Fake("pan") {
+            if (it == 1) withContext(NonCancellable) { delay(250) }
+            null
+        }
+        val tracker = tracker()
+        val queries = MutableStateFlow(query)
+        val session = LivePolling(listOf(fake.polling()))
+        val job = launch { session.collect(tracker, queries, emptyFlow()) }
+        repeat(30) {
+            advanceTimeBy(10)
+            queries.value = query.copy(latitude = it.toDouble())
+        }
+        advanceTimeBy(100)
+        assertNull(tracker.snapshots.value.lastSuccessfulQuery)
+        advanceTimeBy(101)
+        assertEquals(listOf(0L, 500L), fake.starts)
+        assertEquals(29.0, tracker.snapshots.value.lastSuccessfulQuery?.latitude)
+        job.cancelAndJoin()
+    }
 }

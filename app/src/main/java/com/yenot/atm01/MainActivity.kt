@@ -70,6 +70,7 @@ open class MainActivity : ComponentActivity() {
     protected open fun createMainScreenModel(): MainScreenViewModel {
         val recordings = applicationContext.assets
         return MainScreenViewModel(MainScreenState(), DataStoreSettingsRepository(applicationContext),
+            liveEntry = com.yenot.atm01.data.live.liveEntry(applicationContext),
             readRecording = { entry ->
                 withContext(Dispatchers.IO) {
                     recordings.open(entry.asset).bufferedReader(Charsets.UTF_8).use(ReplayRecording::read)
@@ -112,6 +113,7 @@ open class MainActivity : ComponentActivity() {
                 val editor by viewModel.editor.collectAsStateWithLifecycle()
                 val settingsAvailable by viewModel.settingsAvailable.collectAsStateWithLifecycle()
                 val settingsHealth by viewModel.settingsHealth.collectAsStateWithLifecycle()
+                val sourceControls by viewModel.sourceControls.collectAsStateWithLifecycle()
                 val network by networkUpdates.collectAsStateWithLifecycle(initialValue = NetworkDiagnostics())
                 var diagnosticsOpen by rememberSaveable { mutableStateOf(false) }
                 Scaffold(
@@ -130,7 +132,6 @@ open class MainActivity : ComponentActivity() {
                             viewModel::applySettings, viewModel::closeSettings, contentModifier
                         )
                     } else if (diagnosticsOpen) {
-                        val sourceControls by viewModel.sourceControls.collectAsStateWithLifecycle()
                         DiagnosticsScreen(
                             versionName = packageInfo.versionName,
                             versionCode = PackageInfoCompat.getLongVersionCode(packageInfo),
@@ -152,7 +153,7 @@ open class MainActivity : ComponentActivity() {
                             settings = settings,
                             onSettings = viewModel::openSettings,
                             onDiagnostics = { diagnosticsOpen = true },
-                            testData = testData,
+                            testData = testData || sourceControls.syntheticLive,
                             motionTime = state.sourceMotionTime ?: viewModel.motionTime
                         )
                     }

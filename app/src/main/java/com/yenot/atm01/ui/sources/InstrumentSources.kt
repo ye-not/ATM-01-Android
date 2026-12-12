@@ -5,7 +5,8 @@ import com.yenot.atm01.core.domain.datasource.LivePolling
 import com.yenot.atm01.core.domain.datasource.LiveDiagnostics
 import com.yenot.atm01.core.domain.datasource.ProviderStats
 import com.yenot.atm01.data.live.standbyProviders
-import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.Flow
+import com.yenot.atm01.data.live.LiveEntry
 import com.yenot.atm01.core.domain.datasource.DataSourceType
 import com.yenot.atm01.core.domain.replay.ReplayRecording
 import com.yenot.atm01.core.domain.replay.ReplaySession
@@ -37,7 +38,8 @@ internal enum class BuiltInRecording(val asset: String, val label: String) {
 }
 
 internal sealed interface SourceAction {
-    class StartLive(val session: LivePolling, val queries: StateFlow<AircraftQuery>) : SourceAction
+    data object LaunchLive : SourceAction
+    class StartLive(val session: LivePolling, val queries: Flow<AircraftQuery>, val synthetic: Boolean = false) : SourceAction
     data class StartSimulator(val scenario: SimulatorScenario, val count: Int) : SourceAction
     data class StartReplay(val recording: BuiltInRecording) : SourceAction
     data class Speed(val multiplier: Double) : SourceAction
@@ -54,6 +56,8 @@ private val standby = LiveDiagnostics(standbyProviders.map {
 
 internal data class SourceControlsState(
     val live: LiveDiagnostics = standby,
+    val liveButton: String? = null,
+    val syntheticLive: Boolean = false,
     val type: DataSourceType? = null,
     val playback: ReplayState = ReplayState.STOPPED,
     val speed: Double = 1.0,
@@ -68,7 +72,8 @@ internal data class InstrumentFrame(
     val airspace: AirspaceSnapshot = AirspaceSnapshot.NO_SOURCE,
     val sourceName: String? = null,
     val clock: (() -> TrackingPredictionTime)? = null,
-    val clearSelection: Boolean = false
+    val clearSelection: Boolean = false,
+    val liveState: com.yenot.atm01.core.domain.datasource.DataSourceState? = null
 )
 
 /** Owns the sole instrument subscription. The provided scope is tied to the instrument ViewModel. */
@@ -76,11 +81,13 @@ internal class InstrumentSources(
     private val scope: CoroutineScope,
     private val readRecording: suspend (BuiltInRecording) -> ReplayRecording,
     private val reference: () -> GeoPoint,
+    private val entry: LiveEntry? = null,
+    private val queries: Flow<AircraftQuery>? = null,
     private val showFrame: suspend (InstrumentFrame) -> Unit
 ) {
     private val policy = TrackingPolicy(Duration.ofSeconds(10), Duration.ofSeconds(20), Duration.ofSeconds(40), 1000)
     private val commands = Mutex()
-    private val state = MutableStateFlow(SourceControlsState())
+    private val state = MutableStateFlow(SourceControlsState(liveButton = entry?.label))
     val controls = state.asStateFlow()
 
     private var liveCollection: Job? = null
@@ -88,18 +95,39 @@ internal class InstrumentSources(
     private var replay: ReplaySession? = null
     private var observer: Job? = null
 
-    suspend fun execute(action: SourceAction) = commands.withLock {
+    suspend fun execute(command: SourceAction) = commands.withLock {
+        val action = if (command == SourceAction.LaunchLive) {
+            val launch = entry ?: return@withLock
+            val session = launch.create()
+            if (session == null) {
+                state.value = state.value.copy(error = "LIVE configuration unavailable.")
+                return@withLock
+            }
+            SourceAction.StartLive(session, checkNotNull(queries), launch.synthetic)
+        } else command
         when (action) {
+            SourceAction.LaunchLive -> Unit
             is SourceAction.StartLive -> {
                 stop()
                 val session = action.session
                 val tracker = AircraftTracker(session.live.info.id, policy)
                 val clock = tracker::motionTime
-                showFrame(InstrumentFrame(tracker.snapshots.value, "LIVE", clock, clearSelection = true))
+                val label = if (action.synthetic) "LIVE · TEST DATA" else "LIVE"
+                showFrame(InstrumentFrame(tracker.snapshots.value, label, clock, clearSelection = true))
                 liveCollection = scope.launch { session.collect(tracker, action.queries, ticks()) }
-                state.value = state.value.copy(type = DataSourceType.LIVE, live = session.diagnostics(tracker))
-                observe("LIVE", clock, { tracker.snapshots.value }) {
-                    state.value = state.value.copy(live = session.diagnostics(tracker))
+                state.value = state.value.copy(type = DataSourceType.LIVE, syntheticLive = action.synthetic, live = session.diagnostics(tracker))
+                observer = scope.launch {
+                    var previous: AirspaceSnapshot? = null
+                    while (isActive) {
+                        val frame = tracker.snapshots.value
+                        val stats = session.diagnostics(tracker)
+                        if (previous !== frame || stats.state != state.value.live.state) {
+                            showFrame(InstrumentFrame(frame, label, clock, liveState = stats.state))
+                            previous = frame
+                        }
+                        state.value = state.value.copy(live = stats)
+                        delay(200)
+                    }
                 }
             }
             is SourceAction.StartSimulator -> {
@@ -237,7 +265,7 @@ internal class InstrumentSources(
         replay = null
         showFrame(InstrumentFrame(clearSelection = true))
         state.value = state.value.copy(
-            live = standby, type = null, playback = ReplayState.STOPPED, positionMillis = 0, durationMillis = null, error = null
+            live = standby, syntheticLive = false, type = null, playback = ReplayState.STOPPED, positionMillis = 0, durationMillis = null, error = null
         )
     }
 

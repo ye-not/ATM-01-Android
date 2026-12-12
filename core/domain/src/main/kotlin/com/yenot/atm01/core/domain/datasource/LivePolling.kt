@@ -21,7 +21,8 @@ data class PollPolicy(
     val maxRadiusMeters: Double,
     val radiusUnitMeters: Double = 1.0,
     val maxBackoffMs: Long = 120_000,
-    val configurationRetryMs: Long = 300_000
+    val configurationRetryMs: Long = 300_000,
+    val singleAttempt: Boolean = false
 ) {
     init {
         require(minimumMs > 0 && intervalMs >= minimumMs && maxBackoffMs >= intervalMs)
@@ -71,20 +72,28 @@ internal fun List<ProviderStats>.liveState(): DataSourceState = when {
     else -> DataSourceState.CONNECTING
 }
 
+/** Shared only by sessions of the same provider. No credentials or observations. */
+class PollGate(internal val clock: TrackingClock = TrackingClock.system()) {
+    internal val subscription = Mutex()
+    internal var earliest = 0L
+    internal var retry = 0L
+}
+
 /** One instance per provider per session. Deadlines survive query cancellation. */
 class PollingSource(
     private val source: AircraftDataSource,
     private val policy: PollPolicy,
-    private val clock: TrackingClock = TrackingClock.system()
+    clock: TrackingClock = TrackingClock.system(),
+    private val gate: PollGate = PollGate(clock)
 ) : AircraftDataSource {
     override val info = source.info
     private val health = MutableStateFlow(DataSourceStatus(info.id))
     override val status = health.asStateFlow()
-    private val subscription = Mutex()
+    private val clock = gate.clock
+    private val subscription = gate.subscription
     private val statistics = MutableStateFlow(ProviderStats(info.displayName, policy.enabled, policy.intervalMs))
     val stats = statistics.asStateFlow()
-    private var earliest = 0L
-    private var retry = 0L
+    private var attempted = false
 
     internal fun area(query: AircraftQuery) = policy.area(query)
 
@@ -93,8 +102,9 @@ class PollingSource(
         try {
             if (!policy.enabled) awaitCancellation()
             val area = area(query)
-            var due = maxOf(earliest, retry)
+            var due = maxOf(gate.earliest, gate.retry)
             while (true) {
+                if (policy.singleAttempt && attempted) awaitCancellation()
                 val time = clock.now()
                 val wait = due - time.elapsed.toMillis()
                 if (wait > 0) {
@@ -104,7 +114,8 @@ class PollingSource(
                 }
                 currentCoroutineContext().ensureActive()
                 val start = time.elapsed.toMillis()
-                earliest = start + policy.minimumMs
+                attempted = true
+                gate.earliest = start + policy.minimumMs
                 statistics.value = stats.value.copy(busy = true, attempted = time.utc, next = null,
                     requested = area, partial = area.radiusMeters < query.radiusMeters)
                 health.value = health.value.copy(state = DataSourceState.CONNECTING, lastAttemptAt = time.utc)
@@ -124,8 +135,8 @@ class PollingSource(
                 }
                 val serverWait = error?.retryAfter?.let { Duration.between(end.utc, it).toMillis() } ?: 0L
                 val pause = maxOf(interval, serverWait)
-                retry = if (error == null) 0 else elapsed + pause
-                due = maxOf(earliest, retry, start + policy.intervalMs)
+                gate.retry = if (error == null) 0 else elapsed + pause
+                due = maxOf(gate.earliest, gate.retry, start + policy.intervalMs)
                 val updated = previous.copy(
                     busy = false, succeeded = snapshot?.receivedAt ?: previous.succeeded,
                     durationMs = elapsed - start, count = snapshot?.aircraftCount ?: previous.count,
@@ -133,7 +144,7 @@ class PollingSource(
                     failures = previous.failures + if (error == null) 0 else 1,
                     streak = streak, error = error?.type ?: previous.error,
                     httpCode = if (error == null) previous.httpCode else error.httpStatusCode,
-                    intervalMs = pause, next = end.utc.plusMillis(due - elapsed)
+                    intervalMs = pause, next = if (policy.singleAttempt) null else end.utc.plusMillis(due - elapsed)
                 )
                 statistics.value = updated
                 health.value = DataSourceStatus(info.id,
@@ -177,7 +188,7 @@ class LivePolling(sources: List<PollingSource>) {
     fun diagnostics(tracker: AircraftTracker) =
         LiveDiagnostics(providers.map { it.stats.value }, tracker.snapshots.value.targets.size)
 
-    suspend fun collect(tracker: AircraftTracker, queries: StateFlow<AircraftQuery>, ticks: Flow<Unit>) {
+    suspend fun collect(tracker: AircraftTracker, queries: Flow<AircraftQuery>, ticks: Flow<Unit>) {
         queries.collectLatest { tracker.collect(live, it, ticks) }
     }
 }

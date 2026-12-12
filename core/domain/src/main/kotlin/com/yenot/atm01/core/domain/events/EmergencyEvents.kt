@@ -46,7 +46,10 @@ internal class EmergencyEvents {
         val observation = track.latestObservation
         val order = ObservationOrder(sample?.lastSeenAt ?: sample?.position?.updatedAt, sample?.receivedAt ?: observation.receivedAt)
         val lastConfirmation = confirmations[key]
-        val code = sample?.squawk.takeIf { lastConfirmation == null || order > lastConfirmation.order }
+        // A later delivery of the same dated live sample cannot reverse an explicit confirmation.
+        val tiedLiveSample = sample?.providerId != null && order.observedAt != null &&
+            order.observedAt == lastConfirmation?.order?.observedAt
+        val code = sample?.squawk.takeIf { !tiedLiveSample && (lastConfirmation == null || order > lastConfirmation.order) }
         val category = EmergencyCategory.fromSquawk(code)
         if (code != null) {
             val previousCategoryAt = if (lastConfirmation?.category != category) lastConfirmation?.order

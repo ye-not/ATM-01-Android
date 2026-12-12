@@ -20,14 +20,15 @@ private val utc = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.ROOT).withZone(
 private fun Instant?.stamp() = this?.let(utc::format) ?: "—"
 
 @Composable
-internal fun LivePanel(live: LiveDiagnostics) {
+internal fun LivePanel(live: LiveDiagnostics, synthetic: Boolean = false) {
     val color = when {
         live.enabled == 0 -> AtmColors.TextSecondary
         live.working == live.enabled -> AtmColors.Active
         else -> AtmColors.Caution
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("LIVE / ${live.state}    ENABLED ${live.enabled}    WORKING ${live.working}    TARGETS ${live.targets}",
+        val title = if (synthetic) "LIVE · TEST DATA" else "LIVE"
+        Text("$title / ${live.state}    ENABLED ${live.enabled}    WORKING ${live.working}    TARGETS ${live.targets}",
             style = AtmTypography.InstrumentTitle, color = color)
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val columns = if (maxWidth >= 810.dp) 3 else if (maxWidth >= 540.dp) 2 else 1

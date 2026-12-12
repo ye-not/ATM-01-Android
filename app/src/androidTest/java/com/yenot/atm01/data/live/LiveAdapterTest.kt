@@ -172,4 +172,19 @@ class LiveAdapterTest {
         assertNotNull(frame.targets.values.single().positionObservation?.providerId)
         assertEquals(1, frame.history.tracks.values.single().size)
     }
+
+    @Test
+    fun credentialsAndTransportDetailsDoNotEscapeFailures() = runBlocking {
+        val secret = UUID.randomUUID().toString()
+        val transport = AircraftHttp { _, _ -> error(secret) }
+        val adapters = listOf(
+            LiveAdapter(Provider.FlyItaly(), { error(secret) }, transport),
+            LiveAdapter(Provider.FlyItaly(), { secret }, transport)
+        )
+        for (adapter in adapters) {
+            val failure = adapter.observeAircraft(query).single() as DataSourceEvent.Failure
+            assertNull(failure.error.message)
+            assertFalse(failure.toString().contains(secret))
+        }
+    }
 }

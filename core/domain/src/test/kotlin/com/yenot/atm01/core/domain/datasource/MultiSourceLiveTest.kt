@@ -132,6 +132,19 @@ class MultiSourceLiveTest {
     }
 
     @Test
+    fun laterReceiptOfSameFixCannotClearEmergencyOrRefreshPosition() = runTest {
+        start()
+        send(a, a.fix(9, code = "7700"))
+        val id = frame.emergencies.getValue(key).id
+        time = time.plusSeconds(5)
+        send(b, b.fix(9, code = "1200"))
+        assertEquals(id, frame.emergencies.getValue(key).id)
+        assertEquals(Instant.ofEpochSecond(9), frame.targets.getValue(key).lastObservedAt)
+        send(b, b.fix(10, code = "1200"))
+        assertTrue(frame.emergencies.isEmpty())
+    }
+
+    @Test
     fun failureEmptyRecoveryAndExpiryAreIndependent() = runTest {
         start()
         send(a, a.fix(10))

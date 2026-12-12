@@ -31,6 +31,10 @@ import com.yenot.atm01.ui.settings.SettingsDraft
 import com.yenot.atm01.ui.settings.SettingsEditorState
 import com.yenot.atm01.ui.diagnostics.SettingsReadHealth
 import java.io.IOException
+import com.yenot.atm01.data.live.LiveEntry
+import com.yenot.atm01.core.domain.datasource.AircraftQuery
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -43,6 +47,7 @@ class MainScreenViewModel internal constructor(
     private val settingsRepository: SettingsRepository? = null,
     airspace: StateFlow<AirspaceSnapshot>? = null,
     val motionTime: (() -> TrackingPredictionTime)? = null,
+    liveEntry: LiveEntry? = null,
     readRecording: (suspend (BuiltInRecording) -> ReplayRecording)? = null
 ) : ViewModel() {
 
@@ -64,7 +69,11 @@ class MainScreenViewModel internal constructor(
     private val dispatcher: CommandDispatcher = DefaultCommandDispatcher(listOf(RadarCommandHandler()))
     private val radarStateMutex = Mutex()
     private val sources = readRecording?.let { loader ->
-        InstrumentSources(viewModelScope, loader, { state.value.radar.navigation.reference }) { frame ->
+        val queries = state.map {
+            val center = it.radar.navigation.center
+            AircraftQuery(center.latitudeDegrees, center.longitudeDegrees, it.radar.rangeMeters)
+        }.distinctUntilChanged()
+        InstrumentSources(viewModelScope, loader, { state.value.radar.navigation.reference }, liveEntry, queries) { frame ->
             radarStateMutex.withLock {
                 val current = mutableState.value
                 val radar = current.radar.withAirspace(frame.airspace)
@@ -73,7 +82,9 @@ class MainScreenViewModel internal constructor(
                         (if (radar.followEnabled) radar.recenter() else radar)
                             .copy(selectedTrackKey = null, lastLostAircraft = null)
                     } else radar,
-                    system = current.system.copy(sourceName = frame.sourceName, sourceStatus = frame.airspace.status),
+                    system = current.system.copy(sourceName = frame.sourceName, sourceStatus = frame.airspace.status?.let {
+                        if (frame.liveState == null) it else it.copy(state = frame.liveState)
+                    }),
                     sourceMotionTime = frame.clock
                 )
             }

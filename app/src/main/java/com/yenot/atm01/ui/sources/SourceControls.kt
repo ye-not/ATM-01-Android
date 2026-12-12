@@ -46,7 +46,7 @@ internal fun SourceControls(state: SourceControlsState, onAction: (SourceAction)
     ) {
         Text("SOURCE CONTROL", color = AtmColors.Primary, style = AtmTypography.InstrumentTitle)
         Text(
-            if (state.type == DataSourceType.LIVE) "LIVE"
+            if (state.syntheticLive) "LIVE · TEST DATA" else if (state.type == DataSourceType.LIVE) "LIVE"
             else state.type?.let { "${it.name} · ${state.playback.name}" } ?: "STANDBY",
             color = if (state.type == null) AtmColors.TextSecondary else AtmColors.Caution,
             style = AtmTypography.InstrumentLabel
@@ -70,6 +70,9 @@ internal fun SourceControls(state: SourceControlsState, onAction: (SourceAction)
                 SourceButton("START REPLAY") { onAction(SourceAction.StartReplay(recording)) }
             } else {
                 SourceButton("START SIMULATOR") { onAction(SourceAction.StartSimulator(scenario, count)) }
+            }
+            SourceButton(state.liveButton ?: "START LIVE", enabled = state.liveButton != null && state.type != DataSourceType.LIVE) {
+                onAction(SourceAction.LaunchLive)
             }
             if (state.type != null) {
                 SourceButton("STOP") { onAction(SourceAction.Stop) }

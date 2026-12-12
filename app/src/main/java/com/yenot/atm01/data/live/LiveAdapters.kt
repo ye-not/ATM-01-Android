@@ -9,6 +9,7 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
 import kotlin.math.ceil
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
@@ -84,7 +85,13 @@ internal class LiveAdapter(
                 retryAfter = retry?.let { retryDeadline(it, at) }))
         }
         val url = provider.endpoint(query) ?: return failure(DataSourceErrorType.UNSUPPORTED_QUERY)
-        val secret = if (provider === Provider.AdsbFi) null else key()?.takeIf { it.isNotBlank() }
+        val secret = try {
+            if (provider === Provider.AdsbFi) null else key()?.takeIf { it.isNotBlank() }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return failure(DataSourceErrorType.AUTHENTICATION)
+        }
         if ((provider is Provider.FlyItaly && secret == null) || secret?.any { it.code !in 33..126 } == true)
             return failure(DataSourceErrorType.AUTHENTICATION)
         return try {
@@ -107,6 +114,11 @@ internal class LiveAdapter(
             failure(DataSourceErrorType.INVALID_RESPONSE)
         } catch (_: IOException) {
             failure(DataSourceErrorType.NETWORK)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Transport exceptions can contain request headers. Do not retain their messages or causes.
+            failure(DataSourceErrorType.UNKNOWN)
         }
     }
 }
@@ -131,12 +143,15 @@ internal class ProviderConfig(
     private val connectMs: Int = 5000,
     private val readMs: Int = 10000
 ) {
-    fun source(): PollingSource {
+    private val gate = PollGate()
+
+    fun source(trialKey: (() -> String?)? = null): PollingSource {
         val unit = if (provider is Provider.FlyItaly) 1000.0 else 1852.0
         val limit = if (provider is Provider.FlyItaly) provider.plan.maxKm?.times(unit) else 250 * unit
         val effective = policy.copy(radiusUnitMeters = unit,
+            enabled = policy.enabled || trialKey != null, singleAttempt = trialKey != null,
             maxRadiusMeters = minOf(policy.maxRadiusMeters, limit ?: policy.maxRadiusMeters))
-        return PollingSource(LiveAdapter(provider, key, AircraftHttps(connectMs, readMs)), effective)
+        return PollingSource(LiveAdapter(provider, trialKey ?: key, AircraftHttps(connectMs, readMs)), effective, gate = gate)
     }
 }
 
@@ -145,3 +160,5 @@ internal val standbyProviders = listOf(
     ProviderConfig(Provider.AdsbLol, PollPolicy(false, 180000, 180000, 463000.0, maxBackoffMs = 900000)),
     ProviderConfig(Provider.FlyItaly(), PollPolicy(false, 10000, 2000, 500000.0))
 )
+
+internal class LiveEntry(val label: String, val synthetic: Boolean, val create: suspend () -> LivePolling?)
