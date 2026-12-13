@@ -88,14 +88,14 @@ open class MainActivity : ComponentActivity() {
     }
 
     protected open val testData: Boolean get() = false
-    protected open val mapTiles: MapTiles? by lazy { com.yenot.atm01.data.maps.Vnukovo.tiles(applicationContext) }
+    protected open val mapTiles: MapTiles? by lazy { applicationMaps() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT))
         @Suppress("DEPRECATION")
         val packageInfo = packageManager.getPackageInfo(packageName, 0)
-        val cache = com.yenot.atm01.data.maps.Vnukovo.cache(applicationContext)
+        val cache = com.yenot.atm01.data.maps.MapProvider.cache(applicationContext)
         viewModel.clearTiles = cache::clear
         viewModel.resizeTiles = cache::resize
         lifecycleScope.launch {
@@ -163,18 +163,22 @@ open class MainActivity : ComponentActivity() {
                             radar = state.radar, readTiles = { mapTiles?.status }
                         )
                     } else if (settings != null) {
-                        MainScreen(
-                            state = state.copy(system = state.system.withNetwork(network)),
-                            modifier = contentModifier,
-                            versionName = packageInfo.versionName,
-                            onRadarInput = ::requestRadarInput,
-                            settings = settings,
-                            onSettings = viewModel::openSettings,
-                            onDiagnostics = { diagnosticsOpen = true },
-                            testData = testData || sourceControls.syntheticLive,
-                            motionTime = state.sourceMotionTime ?: viewModel.motionTime,
-                            mapTiles = mapTiles
-                        )
+                        androidx.compose.runtime.CompositionLocalProvider(
+                            com.yenot.atm01.ui.main.LocalMapConnected provides (network.connected == true)
+                        ) {
+                            MainScreen(
+                                state = state.copy(system = state.system.withNetwork(network)),
+                                modifier = contentModifier,
+                                versionName = packageInfo.versionName,
+                                onRadarInput = ::requestRadarInput,
+                                settings = settings,
+                                onSettings = viewModel::openSettings,
+                                onDiagnostics = { diagnosticsOpen = true },
+                                testData = testData || sourceControls.syntheticLive,
+                                motionTime = state.sourceMotionTime ?: viewModel.motionTime,
+                                mapTiles = mapTiles
+                            )
+                        }
                     }
                 }
             }

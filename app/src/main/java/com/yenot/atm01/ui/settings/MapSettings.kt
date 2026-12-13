@@ -9,7 +9,7 @@ import androidx.compose.ui.unit.dp
 import com.yenot.atm01.core.designsystem.theme.AtmColors
 import com.yenot.atm01.data.DeviceLocation
 import com.yenot.atm01.data.maps.MapCacheSize
-import com.yenot.atm01.data.maps.Vnukovo
+import com.yenot.atm01.data.maps.MapProvider
 import com.yenot.atm01.ui.main.RadarUiState
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
@@ -21,14 +21,13 @@ internal fun MapSettings(draft: SettingsDraft, enabled: Boolean, edit: ((Setting
     var confirm by remember { mutableStateOf(false) }
     val usage by produceState("CHECKING…", draft.values.cacheMiB) {
         value = withContext(Dispatchers.IO) {
-            try { "${Vnukovo.cache(context).usage()} bytes" }
+            try { "${MapProvider.cache(context).usage()} bytes" }
             catch (_: java.io.IOException) { "UNAVAILABLE" }
         }
     }
-    Section("MAPS  /  LOCAL COVERAGE") {
-        Text("VKO  ·  VNUKOVO     /     100 × 100 km     /     Z0–12     /     548 tiles     /     11.88 MiB",
-            color = AtmColors.Primary)
-        Text("Protomaps Basemap 4.15.2   ·   2026-12-12   ·   Prepared 2026-12-13")
+    Section("MAPS  /  ONLINE") {
+        Text("OpenFreeMap  ·  © OpenMapTiles  ·  Internet required", color = AtmColors.Primary)
+        Text("DISK CACHE — DISABLED  ·  provider policy pending")
         Text("© OpenStreetMap contributors   ·   ODbL 1.0   ·   openstreetmap.org/copyright")
         Text("Global aviation catalog   ·   OurAirports   ·   Public Domain   ·   2026-12-13")
         HorizontalDivider(color = AtmColors.Border)
@@ -36,11 +35,11 @@ internal fun MapSettings(draft: SettingsDraft, enabled: Boolean, edit: ((Setting
             { if (it < 1024) "$it MiB" else "${it/1024} GiB" }) { size ->
             edit { it.copy(values = it.values.copy(cacheMiB = size)) }
         }
-        Text("Accounted usage   ·   $usage     /     Online provider not configured")
+        Text("Accounted usage   ·   $usage     /     Size setting inactive for OpenFreeMap")
         OutlinedButton(onClick = { confirm = true }, enabled = enabled && !draft.clearCache) {
             Text(if (draft.clearCache) "CLEAR ON APPLY" else "CLEAR CACHE")
         }
-        Text("The demo map and airport catalog are stored separately.", color = AtmColors.TextSecondary)
+        Text("The offline airport catalog is stored separately.", color = AtmColors.TextSecondary)
     }
     if (confirm) AlertDialog(onDismissRequest = { confirm = false },
         title = { Text("Clear ordinary map cache?") },

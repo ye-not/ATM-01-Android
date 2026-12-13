@@ -1,5 +1,7 @@
 package com.yenot.atm01.ui.main
 
+import androidx.compose.runtime.collectAsState
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -346,8 +348,21 @@ private fun RadarScope(
             if (mapTiles != null) {
                 RadarMapLayer(geometry, mapTiles, state.mapProfile, Modifier.matchParentSize())
             }
-            if (mapTiles?.coverage != null && state.mapProfile != com.yenot.atm01.core.domain.maps.MapProfile.OFF) {
-                Text("VKO DEMO · Protomaps · © OpenStreetMap contributors · openstreetmap.org/copyright",
+            if (mapTiles?.openFreeMap == true && state.mapProfile != com.yenot.atm01.core.domain.maps.MapProfile.OFF) {
+                val progress = mapTiles.updates.collectAsState().value
+                val message = if (!LocalMapConnected.current) "OFFLINE" else progress.state
+                Text(androidx.compose.ui.text.buildAnnotatedString {
+                    append("MAP $message · ")
+                    fun link(label: String, url: String) {
+                        pushLink(androidx.compose.ui.text.LinkAnnotation.Url(url))
+                        append(label)
+                        pop()
+                    }
+                    link("OpenFreeMap", "https://openfreemap.org/")
+                    link(" © OpenMapTiles", "https://www.openmaptiles.org/")
+                    append(" Data from ")
+                    link("OpenStreetMap", "https://www.openstreetmap.org/copyright")
+                },
                     Modifier.align(Alignment.BottomStart).background(AtmColors.RadarBackground).padding(2.dp),
                     color = AtmColors.TextSecondary, style = AtmTypography.InstrumentLabel)
             }

@@ -9,7 +9,7 @@ import kotlin.coroutines.CoroutineContext
 import kotlin.math.abs
 import kotlin.math.ceil
 
-/** Reads the geometry fields of an uncompressed MVT 2.x tile. Attributes are outside this layer. */
+/** Reads the geometry fields of an uncompressed MVT 2.x tile. Optional source-specific attributes are resolved before projecting geometry. */
 object MvtDecoder {
     const val MAX_TILE_BYTES = 1_048_576
     private const val MAX_LAYERS = 64
@@ -19,7 +19,7 @@ object MvtDecoder {
     private const val MAX_TILE_VERTICES = 65_536
 
     /** Null denotes an unreadable tile or a tile exceeding the cost bounds. */
-    suspend fun decode(tile: XyzTile, bytes: ByteArray): List<MapFeature>? {
+    suspend fun decode(tile: XyzTile, bytes: ByteArray, openMapTiles: Boolean = false): List<MapFeature>? {
         if (bytes.size > MAX_TILE_BYTES) return null
         val budget = DecodeBudget(currentCoroutineContext())
         val input = CodedInputStream.newInstance(bytes)
@@ -30,7 +30,9 @@ object MvtDecoder {
                     budget.checkActive()
                     if (tag == 26) { // Tile.layers
                         require(++layerCount <= MAX_LAYERS)
-                        addAll(readLayer(tile, input.readByteArray(), budget))
+                        val bytes = input.readByteArray()
+                        val schema = if (openMapTiles) OpenMapTiles.parse(bytes) ?: return@readFields else null
+                        addAll(readLayer(tile, bytes, budget, schema))
                     } else input.skipFieldChecked(tag)
                 }
             }
@@ -43,20 +45,24 @@ object MvtDecoder {
         }
     }
 
-    private fun readLayer(tile: XyzTile, bytes: ByteArray, budget: DecodeBudget): List<MapFeature> {
+    private fun readLayer(tile: XyzTile, bytes: ByteArray, budget: DecodeBudget, schema: OpenMapTiles?): List<MapFeature> {
         val input = CodedInputStream.newInstance(bytes)
         var name: String? = null
         var version = 0
         var extent = 0
-        val features = mutableListOf<ByteArray>()
+        val features = mutableListOf<Pair<ByteArray, String?>>()
         try {
             input.readFields { tag ->
                 budget.checkActive()
                 when (tag) {
                     10 -> name = input.readStringRequireUtf8()
                     18 -> {
-                        budget.countFeature()
-                        features += input.readByteArray()
+                        val feature = input.readByteArray()
+                        val style = schema?.style(feature, tile.zoom)
+                        if (schema == null || style != null) {
+                            budget.countFeature()
+                            features += feature to style
+                        }
                     }
                     40 -> extent = input.readUInt32()
                     120 -> version = input.readUInt32()
@@ -71,9 +77,9 @@ object MvtDecoder {
         val layer = name?.takeIf { it.isNotBlank() && it.length <= 256 } ?: return emptyList()
         if (version != 2 || extent !in 1..MAX_EXTENT) return emptyList()
         return buildList {
-            for (feature in features) {
+            for ((feature, style) in features) {
                 budget.checkActive()
-                readFeature(tile, feature, extent, budget).forEach { add(MapFeature(layer, it)) }
+                readFeature(tile, feature, extent, budget).forEach { add(MapFeature(style ?: layer, it)) }
             }
         }
     }

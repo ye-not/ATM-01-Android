@@ -127,7 +127,7 @@ internal fun PlacesDialog(state: RadarUiState, send: (Place) -> Unit) {
                     for (title in listOf("AIRPORTS","HOME / COORDS","FAVORITES")) {
                         RadarZoomButton(if (title == tab) "• $title" else title, title, true) { keyboard?.hide(); tab = title }
                     }
-                    if (state.needsReference) Text("   SET REF  ·  VKO DEMO",color=AtmColors.Caution)
+                    if (state.needsReference) Text("   SET REF  ·  VKO DEFAULT",color=AtmColors.Caution)
                 }
                 if (tab != "AIRPORTS") {
                     if (tab == "HOME / COORDS") Column(Modifier.verticalScroll(rememberScrollState())) {

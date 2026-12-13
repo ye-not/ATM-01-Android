@@ -108,6 +108,27 @@ class TileSelectionTest {
         }
     }
 
+    @Test fun onlineLoadsShareFourPermitsAndOffIsSilent() = runBlocking {
+        val active = AtomicInteger()
+        val maximum = AtomicInteger()
+        val release = CompletableDeferred<Unit>()
+        val tiles = MapTiles("controlled", "1", TileSource {
+            val n = active.incrementAndGet()
+            maximum.updateAndGet { maxOf(it, n) }
+            try { release.await(); null } finally { active.decrementAndGet() }
+        }, zooms = 8..8, openFreeMap = true)
+        val view = radar(0.0, 0.0, 1000.0)
+        assertTrue(tiles.load(view, MapProfile.OFF).toList().isEmpty())
+        assertEquals(0, maximum.get())
+        val loads = List(3) { launch { tiles.load(view, MapProfile.GEO).toList() } }
+        try {
+            withTimeout(5000) { while (active.get() < 4) yield() }
+        } finally { release.complete(Unit) }
+        loads.forEach { it.join() }
+        assertEquals(4, maximum.get())
+        assertEquals(0, active.get())
+    }
+
     // MVT v2, one point at (0,0) in a layer named "x".
     private val marker = byteArrayOf(26, 17, 10, 1, 120, 18, 7, 24, 1, 34, 3, 9, 0, 0, 40, -128, 32, 120, 2)
 }

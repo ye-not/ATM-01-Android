@@ -158,6 +158,27 @@ class MvtDecoderTest {
         }
     }.toIntArray()
 
+    @Test fun resolvesOpenMapTilesAttributesAndFiltersUnrelatedLayers() = runTest {
+        fun tagged(layer: String, kind: String) = proto {
+            writeString(1, layer)
+            writeByteArray(2, feature(1, commands(1, listOf(128 to 128))) +
+                proto { writeByteArray(2, byteArrayOf(0,0,1,1)) })
+            writeString(3, "class")
+            writeString(3, "name")
+            writeByteArray(4, proto { writeString(1, kind) })
+            writeByteArray(4, proto { writeString(1, "Example") })
+            writeUInt32(5, 4096)
+            writeUInt32(15, 2)
+        }
+        val data = tile(tagged("transportation","primary"), tagged("place","city"),
+            tagged("water","lake"), tagged("aeroway","taxiway"), tagged("poi","shop"))
+        val layers = MvtDecoder.decode(source, data, openMapTiles = true)!!.map { it.layer }
+        assertEquals(listOf("roads","place:Example","water","taxiway"), layers)
+        assertEquals(listOf("water"), layers.filter(MapProfile.ATC::accepts))
+        assertEquals(listOf("water","taxiway"), layers.filter(MapProfile.NAV::accepts))
+        assertEquals(layers, layers.filter(MapProfile.GEO::accepts))
+    }
+
     private fun proto(write: CodedOutputStream.() -> Unit): ByteArray {
         val bytes = ByteArrayOutputStream()
         CodedOutputStream.newInstance(bytes).apply {

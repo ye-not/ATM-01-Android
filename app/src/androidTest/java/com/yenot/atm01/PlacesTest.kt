@@ -195,7 +195,7 @@ class PlacesTest {
                     assertEquals(0L,cache.usage())
                     assertEquals(ref,vm.state.value.radar.navigation.reference)
                     assertEquals(point,vm.state.value.radar.navigation.home)
-                    assertEquals(548L,com.yenot.atm01.data.maps.Vnukovo.count(context))
+                    assertTrue(context.assets.list("night")!!.none { it.startsWith("vko.") })
                     assertTrue(AirCatalog(context).search("EGLL").isNotEmpty())
                 }
             } finally { android.database.sqlite.SQLiteDatabase.deleteDatabase(file) }

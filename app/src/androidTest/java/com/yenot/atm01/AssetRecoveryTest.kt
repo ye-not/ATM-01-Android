@@ -17,7 +17,7 @@ class AssetRecoveryTest {
             override fun getNoBackupFilesDir(): File = dir
         }
         try {
-            for ((name, table) in listOf("air" to "sites", "vko" to "tiles")) {
+            for ((name, table) in listOf("air" to "sites")) {
                 val file = dir.resolve("$name.db")
                 dir.resolve("$name.sha256").writeText(target.assets.open("night/$name.sha256")
                     .bufferedReader().use { it.readText().trim() })

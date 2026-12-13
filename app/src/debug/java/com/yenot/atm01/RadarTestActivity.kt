@@ -82,7 +82,7 @@ class RadarTestActivity : MainActivity() {
     }
 
     override val mapTiles: MapTiles? by lazy {
-        if (scenario == "vko" || scenario == "night") return@lazy com.yenot.atm01.data.maps.Vnukovo.tiles(applicationContext)
+        if (scenario == "vko" || scenario == "night") return@lazy fixtureMaps()
         if (scenario != "map") return@lazy null
         val fault = intent.getStringExtra("mapFault")
         val simulated = TileSource { tile ->

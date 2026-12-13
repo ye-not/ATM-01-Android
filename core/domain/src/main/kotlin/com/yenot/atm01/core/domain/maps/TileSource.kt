@@ -16,7 +16,7 @@ import kotlinx.coroutines.sync.withPermit
 
 data class TileKey(val source: String, val revision: String, val tile: XyzTile)
 
-// A future transport must derive freshness and cache permission from its own policy and headers.
+// A response lifetime never overrides the storage policy of its source.
 data class TileResponse(val bytes: ByteArray, val maxAge: Duration? = null)
 fun interface TileSource {
     /** Null for no coverage, IOException for a failed read. Implementations must support cancellation. */
@@ -31,7 +31,7 @@ interface TileCache {
 
 data class MapBounds(val west: Double, val south: Double, val east: Double, val north: Double)
 
-data class TileStatus(val state: String = "IDLE", val used: Int = 0, val errors: Int = 0)
+data class TileStatus(val state: String = "IDLE", val used: Int = 0, val errors: Int = 0, val requests: Int = 0)
 
 class MapTiles(
     private val source: String,
@@ -42,12 +42,20 @@ class MapTiles(
     private val zooms: IntRange = 0..12,
     private val freshness: Duration = Duration.ofDays(30),
     private val now: () -> Long = System::currentTimeMillis,
-    val coverage: MapBounds? = null
+    val coverage: MapBounds? = null,
+    val openFreeMap: Boolean = false
 ) {
     private val permits = Semaphore(4)
 
-    @Volatile var status = TileStatus()
-        private set
+    init { require(!openFreeMap || cache == null && demo == null) }
+
+    private val http = transport as? HttpsTiles
+    val retryInMs get() = http?.retryInMs ?: 0L
+    private val progress = kotlinx.coroutines.flow.MutableStateFlow(TileStatus())
+    val updates: kotlinx.coroutines.flow.StateFlow<TileStatus> = progress
+    var status: TileStatus
+        get() = progress.value.copy(requests = http?.activeRequests ?: 0)
+        private set(value) { progress.value = value }
     private var active: Any? = null
 
     fun load(geometry: RadarGeometry, profile: MapProfile): Flow<List<MapFeature>> = channelFlow {
@@ -73,6 +81,7 @@ class MapTiles(
                 }
             }
             report { copy(state = when {
+                retryInMs > 0 -> http?.reason ?: "BACKOFF"
                 errors > 0 -> "READ ERROR"
                 used == 0 -> "NO DATA"
                 else -> "READY"
@@ -88,8 +97,9 @@ class MapTiles(
         if (saved != null) MvtDecoder.decode(tile, saved)?.let { return it } ?: failed()
         currentCoroutineContext().ensureActive()
         val response = try { transport.fetch(tile) } catch (_: IOException) { failed(); null }
+        if (response == null && retryInMs > 0) return emptyList()
         if (response != null) {
-            val decoded = MvtDecoder.decode(tile, response.bytes)
+            val decoded = MvtDecoder.decode(tile, response.bytes, openMapTiles = openFreeMap)
             if (decoded == null) failed() else {
                 val age = response.maxAge?.coerceAtMost(freshness)
                 if (age != null && age > Duration.ZERO) {

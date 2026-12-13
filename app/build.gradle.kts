@@ -16,7 +16,7 @@ android {
         versionCode = 6
         versionName = "0.0.6"
 
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        testInstrumentationRunner = "com.yenot.atm01.OfflineMapRunner"
     }
 
     buildTypes {

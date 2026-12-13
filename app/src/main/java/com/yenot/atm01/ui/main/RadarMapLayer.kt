@@ -31,6 +31,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
+internal val LocalMapConnected = androidx.compose.runtime.staticCompositionLocalOf { false }
+
 @Composable
 internal fun RadarMapLayer(
     geometry: RadarGeometry,
@@ -38,7 +40,7 @@ internal fun RadarMapLayer(
     profile: MapProfile,
     modifier: Modifier
 ) {
-    if (profile == MapProfile.OFF) return
+    if (profile == MapProfile.OFF || (tiles.openFreeMap && !LocalMapConnected.current)) return
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     // Active profiles share coverage and projected paths. Navigation invalidates both immediately.
     val clip = remember(geometry, tiles) {
@@ -57,13 +59,18 @@ internal fun RadarMapLayer(
     val drawings = remember(lifecycle, geometry, tiles) { mutableStateListOf<MapDrawing>() }
     LaunchedEffect(lifecycle, geometry, tiles) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            drawings.clear()
-            tiles.load(geometry, profile).collect { features ->
-                val drawing = withContext(Dispatchers.Default) { geometry.prepareDrawing(features) }
-                ensureActive()
-                if (drawing.fills.isNotEmpty() || drawing.lines.isNotEmpty() || drawing.points.isNotEmpty() || drawing.labels.isNotEmpty()) {
-                    drawings.add(drawing)
+            if (tiles.openFreeMap) kotlinx.coroutines.delay(100)
+            for (attempt in 0..2) {
+                val wait = tiles.retryInMs
+                if (wait > 0) kotlinx.coroutines.delay(wait)
+                drawings.clear()
+                tiles.load(geometry, profile).collect { features ->
+                    val drawing = withContext(Dispatchers.Default) { geometry.prepareDrawing(features) }
+                    ensureActive()
+                    if (drawing.fills.isNotEmpty() || drawing.lines.isNotEmpty() ||
+                        drawing.points.isNotEmpty() || drawing.labels.isNotEmpty()) drawings.add(drawing)
                 }
+                if (!tiles.openFreeMap || tiles.retryInMs == 0L) break
             }
         }
     }

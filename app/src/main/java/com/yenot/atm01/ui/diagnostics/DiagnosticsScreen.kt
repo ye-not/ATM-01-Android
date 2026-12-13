@@ -68,9 +68,8 @@ internal fun DiagnosticsScreen(
     val context = androidx.compose.ui.platform.LocalContext.current
     val storage by produceState<List<String>?>(null, radar != null) {
         if (radar != null) value = withContext(Dispatchers.IO) {
-            val maps = com.yenot.atm01.data.maps.Vnukovo
+            val maps = com.yenot.atm01.data.maps.MapProvider
             listOf(
-                runCatching { "${maps.count(context)} tiles" }.getOrDefault("UNAVAILABLE"),
                 runCatching { "${maps.cache(context).usage()} bytes" }.getOrDefault("UNAVAILABLE"),
                 runCatching {
                     val counts = com.yenot.atm01.data.AirCatalog(context).counts()
@@ -86,14 +85,15 @@ internal fun DiagnosticsScreen(
         val age = home?.measuredAt?.let { ((System.currentTimeMillis() - it)/1000).takeIf { age -> age >= 0 } }
         listOf(
             "MAPS" to listOf(
-                "Profile / source" to "${radar.mapProfile} · Protomaps VKO",
-                "Local package" to (storage?.get(0) ?: "CHECKING"),
-                "Last frame / tiles / errors" to if (off) "OFF · 0 · 0" else
+                "Profile / source" to "${radar.mapProfile} · OpenFreeMap",
+                "Disk cache" to "DISABLED · provider policy pending",
+                "Active requests" to (tileStatus?.requests ?: 0).toString(),
+                "Last frame / tiles / errors" to if (off) "OFF · 0 · 0" else if (network.connected != true) "OFFLINE" else
                     (tileStatus?.let { "${it.state} · ${it.used} · ${it.errors}" } ?: UNKNOWN)
             ),
             "OFFLINE DATA" to listOf(
-                "Map cache" to (storage?.get(1) ?: "CHECKING"),
-                "OurAirports" to (storage?.get(2) ?: "CHECKING")
+                "Map cache" to (storage?.get(0) ?: "CHECKING"),
+                "OurAirports" to (storage?.get(1) ?: "CHECKING")
             ),
             "LOCATION" to listOf(
                 "HOME" to (home?.kind?.name ?: UNKNOWN),
