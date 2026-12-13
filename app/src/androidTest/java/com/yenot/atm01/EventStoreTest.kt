@@ -17,11 +17,14 @@ class EventStoreTest {
         val owner = Journal(DataSourceType.SIMULATOR,"test")
         val row = Entry("episode",Topic.EMERGENCY,owner.mode,owner.session,owner.source,
             "track",Instant.EPOCH,Instant.EPOCH,"ACTIVE","7700")
-        fun point(n: Int) = Fix("track",AircraftPosition(50.0,37.0,updatedAt = Instant.ofEpochSecond(n.toLong())))
+        fun point(n: Int) = Fix("track",AircraftPosition(50.0,37.0,updatedAt = Instant.ofEpochSecond(n.toLong())),owner.source)
         val batch = Delta(listOf(row,row.copy(id="system",topic=Topic.SYSTEM,status="INFO")),listOf(point(0)),emptyList())
         try {
             EventStore(dir).use {
                 it.save(Journal(DataSourceType.LIVE,"blocked"),batch,0)
+                assertTrue(runCatching {
+                    it.save(owner,batch.copy(fixes = listOf(point(1).copy(source = "mixed"))),0)
+                }.isFailure)
                 assertTrue(dir.list()!!.isEmpty())
                 repeat(2) { _ -> it.save(owner,batch,0) }
                 assertEquals(1,it.history(owner.session,"track",-1).size)

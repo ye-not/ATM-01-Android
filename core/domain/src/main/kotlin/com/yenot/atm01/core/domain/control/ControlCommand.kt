@@ -53,6 +53,7 @@ sealed interface ControlCommand {
             }
         }
 
+        data class SelectEventTrack(val session: String, val key: TrackKey) : Radar
         data class SelectTrack(val key: TrackKey) : Radar
 
         data class SetFilters(val filters: RadarFilters) : Radar

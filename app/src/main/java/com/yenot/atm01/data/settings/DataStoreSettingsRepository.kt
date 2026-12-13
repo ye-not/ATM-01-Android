@@ -72,6 +72,7 @@ internal class DataStoreSettingsRepository(
             preferences[Keys.cache] = settings.cacheMiB
             preferences[Keys.range] = settings.initialRangeMeters
             preferences[Keys.distance] = settings.distanceUnit.name
+            preferences[Keys.animation] = settings.vectorAnimation
             preferences[Keys.altitude] = settings.altitudeUnit.name
             preferences[Keys.speed] = settings.speedUnit.name
             preferences[Keys.verticalSpeed] = settings.verticalSpeedUnit.name
@@ -120,6 +121,7 @@ private fun Preferences.toSettings(): InstrumentSettings {
         cacheMiB = this[Keys.cache]?.takeIf { it in setOf(256,512,1024,2048,5120) } ?: defaults.cacheMiB,
         initialRangeMeters = RadarRanges.storedMeters(this[Keys.range], distanceUnit),
         distanceUnit = distanceUnit,
+        vectorAnimation = this[Keys.animation] ?: true,
         altitudeUnit = enumOrDefault(Keys.altitude, defaults.altitudeUnit),
         speedUnit = enumOrDefault(Keys.speed, defaults.speedUnit),
         verticalSpeedUnit = enumOrDefault(Keys.verticalSpeed, defaults.verticalSpeedUnit),
@@ -146,6 +148,7 @@ private object Keys {
     val longitude = doublePreferencesKey("center_longitude_degrees")
     val range = doublePreferencesKey("initial_range_meters")
     val distance = stringPreferencesKey("distance_unit")
+    val animation = booleanPreferencesKey("vector_animation")
     val altitude = stringPreferencesKey("altitude_unit")
     val speed = stringPreferencesKey("speed_unit")
     val verticalSpeed = stringPreferencesKey("vertical_speed_unit")

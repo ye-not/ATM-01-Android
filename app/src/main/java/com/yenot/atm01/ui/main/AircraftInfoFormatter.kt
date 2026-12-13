@@ -51,6 +51,8 @@ internal fun formatAircraftInfo(
         }
     } else number
     val position = aircraft?.position
+    val height = com.yenot.atm01.core.domain.units.height(position?.barometricAltitudeMeters,
+        position?.geometricAltitudeMeters,settings.altitudeUnit)
     val motion = aircraft?.motion
     val positionAgeSeconds = position?.updatedAt?.let { Duration.between(it, now).seconds.coerceAtLeast(0) }
 
@@ -60,10 +62,9 @@ internal fun formatAircraftInfo(
         registration = displayText(aircraft?.identity?.registration),
         aircraftType = displayText(aircraft?.identity?.aircraftType),
         icao24 = displayText(aircraft?.identity?.icao24?.uppercase(Locale.ROOT)),
-        barometricAltitude = number.withUnit(
-            position?.barometricAltitudeMeters?.let { altitudeValue(it, settings.altitudeUnit) },
-            settings.altitudeUnit.name
-        ),
+        barometricAltitude = height?.takeUnless { it.basis == "GEO" }?.text {
+            number.format(if (kotlin.math.abs(it) < 0.5) 0.0 else it)
+        } ?: UNKNOWN,
         groundSpeed = number.withUnit(
             motion?.groundSpeedMetersPerSecond?.let { speedValue(it, settings.speedUnit) },
             settings.speedUnit.name
@@ -93,10 +94,10 @@ private fun displayText(value: String?): String =
 
 
 internal fun altitudeMeters(value: Double, unit: AltitudeUnit): Double =
-    if (unit == AltitudeUnit.FT) value * METERS_PER_FOOT else value
+    if (unit.filterUnit == AltitudeUnit.FT) value * METERS_PER_FOOT else value
 
 internal fun altitudeValue(meters: Double, unit: AltitudeUnit): Double =
-    if (unit == AltitudeUnit.FT) meters / METERS_PER_FOOT else meters
+    if (unit.filterUnit == AltitudeUnit.FT) meters / METERS_PER_FOOT else meters
 
 internal fun speedValue(metersPerSecond: Double, unit: SpeedUnit): Double =
     metersPerSecond * (SECONDS_PER_HOUR / if (unit == SpeedUnit.KT) METERS_PER_NAUTICAL_MILE else 1_000.0)

@@ -507,6 +507,15 @@ class MainScreenViewModel internal constructor(
                     else -> return@withLock CommandResult.Rejected("Selected aircraft cannot be followed")
                 }
 
+                is ControlCommand.Radar.SelectEventTrack -> {
+                    val desk = events ?: return@withLock CommandResult.Unsupported
+                    if (desk.current.value?.session != command.session || command.key !in radar.airspace.targets)
+                        return@withLock CommandResult.Rejected("Aircraft no longer available")
+                    val result = applyCommandState(current, radar.select(command.key).copy(openSite = null))
+                    if (result == CommandResult.Executed) desk.panel.value = null
+                    return@withLock result
+                }
+
                 is ControlCommand.Radar.SelectTrack -> {
                     if (command.key !in radar.airspace.targets)
                         return@withLock CommandResult.Rejected("Aircraft no longer available")

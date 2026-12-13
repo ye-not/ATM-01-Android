@@ -74,11 +74,13 @@ internal fun RadarMapLayer(
             }
         }
     }
-    if (drawings.isEmpty()) return
+    // Keep a stable list for the entire draw even if more tiles arrive.
+    val frame = drawings.toList()
+    if (frame.isEmpty()) return
     val ink = remember { android.graphics.Paint(1).apply { color = 0xff89a5a2.toInt() } }
     Canvas(modifier.testTag("radarMapLayer")) {
-        if (clip == null) drawTiles(drawings, profile, ink)
-        else clipPath(clip) { drawTiles(drawings, profile, ink) }
+        if (clip == null) drawTiles(frame, profile, ink)
+        else clipPath(clip) { drawTiles(frame, profile, ink) }
     }
 }
 

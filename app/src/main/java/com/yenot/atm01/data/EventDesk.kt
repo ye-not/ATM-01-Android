@@ -59,13 +59,24 @@ internal class EventDesk(private val context: Context, private val scope: Corout
     private val db = EventStore(context.noBackupFilesDir)
     private val lock = Mutex()
     private val writes = Channel<Pair<Journal, Delta>>(16)
+    @Volatile var foreground = false
+    private var scenarioHigh = Instant.MIN
+    private var silentThrough = Instant.MIN
     private var last = Instant.EPOCH
     private var notice: Job? = null
+    private val incidents = mutableSetOf<String>()
+
+    @Synchronized private fun incident(reason: String) {
+        fault.value = reason
+        val owner = current.value ?: return
+        if (!incidents.add(reason) || !owner.persistent) return
+        writes.trySend(owner to owner.information(last,reason))
+    }
     val retention get() = settings.value?.historyRetention ?: Duration.ofDays(7)
     private suspend fun guarded(code: () -> Unit) {
         try { lock.withLock { code() } }
         catch (e: CancellationException) { throw e }
-        catch (_: Exception) { fault.value = "EVENT STORAGE ERROR · DATA MAY BE INCOMPLETE" }
+        catch (_: Exception) { incident("EVENT STORAGE ERROR · DATA MAY BE INCOMPLETE") }
     }
     init {
         scope.launch(Dispatchers.IO) {
@@ -90,12 +101,12 @@ internal class EventDesk(private val context: Context, private val scope: Corout
             EventPreferences.write(context,value)
             options.value = value
             true
-        } catch (_: Exception) { fault.value = "RULES NOT SAVED"; false }
+        } catch (_: Exception) { incident("RULES NOT SAVED"); false }
     }
 
     suspend fun rows(since: Long, topic: Topic?, track: String?) = withContext(Dispatchers.IO) {
         var result = 0 to emptyList<Record>()
-        guarded { result = db.list(since,topic,track) }
+        guarded { result = db.list(since,topic,track,current.value?.session.orEmpty()) }
         result
     }
 
@@ -106,8 +117,11 @@ internal class EventDesk(private val context: Context, private val scope: Corout
     }
 
     @Synchronized fun bind(tracker: AircraftTracker, type: DataSourceType, restored: Boolean = false) {
+        if (!restored) scenarioHigh = Instant.MIN
+        silentThrough = if (restored) maxOf(scenarioHigh,tracker.motionTime().now) else Instant.MIN
         stop()
         val owner = Journal(type,requireNotNull(tracker.snapshots.value.status).sourceId)
+        incidents.clear()
         current.value = owner
         last = tracker.motionTime().now
         var quiet = restored
@@ -116,7 +130,8 @@ internal class EventDesk(private val context: Context, private val scope: Corout
                 if (current.value === owner) {
                     last = now
                     val delta = owner.frame(frame,now,options.value?.rules.orEmpty())
-                    publish(owner,delta,quiet)
+                    if (type != DataSourceType.LIVE) scenarioHigh = maxOf(scenarioHigh,now)
+                    publish(owner,delta,quiet || now <= silentThrough)
                     quiet = false
                 }
             }
@@ -134,7 +149,7 @@ internal class EventDesk(private val context: Context, private val scope: Corout
     private fun publish(owner: Journal, delta: Delta, quiet: Boolean) {
         if (delta.entries.isEmpty() && delta.fixes.isEmpty() && delta.promotions.isEmpty()) return
         if (owner.persistent) {
-            if (!writes.trySend(owner to delta).isSuccess) fault.value = "EVENT QUEUE FULL · GAP"
+            if (!writes.trySend(owner to delta).isSuccess) incident("EVENT QUEUE FULL · GAP")
         } else if (delta.entries.isNotEmpty()) {
             live.value = (delta.entries.asReversed() + live.value).distinctBy { it.id to it.revision }.take(200)
         }
@@ -146,7 +161,7 @@ internal class EventDesk(private val context: Context, private val scope: Corout
         banner.value = alert
         notice = scope.launch(Dispatchers.IO) {
             val audio = context.getSystemService(AudioManager::class.java)
-            if (options.value?.sounds(alert) == true && audio.ringerMode == AudioManager.RINGER_MODE_NORMAL &&
+            if (foreground && options.value?.sounds(alert) == true && audio.ringerMode == AudioManager.RINGER_MODE_NORMAL &&
                 audio.getStreamVolume(AudioManager.STREAM_NOTIFICATION) > 0) {
                 try {
                     val tone = ToneGenerator(AudioManager.STREAM_NOTIFICATION,70)
@@ -155,7 +170,7 @@ internal class EventDesk(private val context: Context, private val scope: Corout
                             else ToneGenerator.TONE_PROP_BEEP,400)
                         delay(450)
                     } finally { tone.release() }
-                } catch (_: RuntimeException) { fault.value = "AUDIO UNAVAILABLE" }
+                } catch (_: RuntimeException) { incident("AUDIO UNAVAILABLE") }
             }
             delay(4500)
             banner.compareAndSet(alert,null)

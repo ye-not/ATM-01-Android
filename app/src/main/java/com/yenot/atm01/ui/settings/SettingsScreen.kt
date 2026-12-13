@@ -202,7 +202,7 @@ private fun RadarConfiguration(draft: SettingsDraft, enabled: Boolean, onEdit: (
 @Composable
 private fun RadarPresentation(draft: SettingsDraft, enabled: Boolean, onEdit: ((SettingsDraft) -> SettingsDraft) -> Unit) {
     val radar = draft.values.radar
-    val unit = draft.values.altitudeUnit
+    val unit = draft.values.altitudeUnit.filterUnit
     fun editRadar(change: RadarPreferences.() -> RadarPreferences) {
         onEdit { it.copy(values = it.values.copy(radar = it.values.radar.change())) }
     }
@@ -263,6 +263,9 @@ private fun SystemSettings(draft: SettingsDraft, enabled: Boolean, onEdit: ((Set
         SettingSwitch("Fullscreen", draft.values.immersiveMode, enabled) { value ->
             onEdit { it.copy(values = it.values.copy(immersiveMode = value)) }
         }
+        SettingSwitch("Vector animation", draft.values.vectorAnimation, enabled) { value ->
+            onEdit { it.copy(values = it.values.copy(vectorAnimation = value)) }
+        }
         SettingSwitch("Keep screen on", draft.values.keepScreenOn, enabled) { value ->
             onEdit { it.copy(values = it.values.copy(keepScreenOn = value)) }
         }
@@ -272,6 +275,10 @@ private fun SystemSettings(draft: SettingsDraft, enabled: Boolean, onEdit: ((Set
 @Composable
 private fun DataStorage(draft: SettingsDraft, enabled: Boolean, onEdit: ((SettingsDraft) -> SettingsDraft) -> Unit) {
     Section("DATA STORAGE") {
+        Row {
+            for (days in listOf("1","3","7","14","30")) TextButton(enabled = enabled,
+                onClick = { onEdit { it.copy(historyDays = days) } }) { Text("$days d") }
+        }
         OutlinedTextField(
             value = draft.historyDays,
             onValueChange = { value -> onEdit { it.copy(historyDays = value) } },

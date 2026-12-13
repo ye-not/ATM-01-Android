@@ -129,7 +129,7 @@ internal fun parseAltitude(text: String, unit: AltitudeUnit): Double? =
 
 internal fun altitudeText(meters: Double, unit: AltitudeUnit): String {
     val value = BigDecimal.valueOf(meters)
-    val display = if (unit == AltitudeUnit.FT) {
+    val display = if (unit.filterUnit == AltitudeUnit.FT) {
         value.divide(BigDecimal.valueOf(altitudeMeters(1.0, unit)), MathContext.DECIMAL128)
     } else value
     val rounded = display.round(MathContext(12)).stripTrailingZeros()

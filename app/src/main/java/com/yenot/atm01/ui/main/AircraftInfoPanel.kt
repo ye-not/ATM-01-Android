@@ -110,7 +110,11 @@ internal fun AircraftInfoPanel(
         AircraftInfoField(R.string.aircraft_icao24, values.icao24)
         AircraftInfoField(R.string.aircraft_squawk, values.squawk)
         HorizontalDivider(color = AtmColors.Border)
-        AircraftInfoField(R.string.aircraft_baro_altitude, values.barometricAltitude)
+        val position = selectedAircraft?.position
+        if (position?.barometricAltitudeMeters == null && position?.geometricAltitudeMeters != null) {
+            AircraftInfoField(R.string.aircraft_geo_altitude, com.yenot.atm01.core.domain.units.height(
+                null,position.geometricAltitudeMeters,settings.altitudeUnit)?.text() ?: "---")
+        } else AircraftInfoField(R.string.aircraft_baro_altitude, values.barometricAltitude)
         AircraftInfoField(R.string.aircraft_ground_speed, values.groundSpeed)
         AircraftInfoField(R.string.aircraft_track, values.track)
         AircraftInfoField(R.string.aircraft_vertical_speed, values.verticalSpeed)

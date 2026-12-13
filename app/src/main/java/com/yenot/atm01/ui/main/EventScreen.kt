@@ -23,8 +23,8 @@ import java.time.temporal.ChronoUnit
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private val actions = staticCompositionLocalOf<((Radar) -> Unit)?> { null }
-private val deskLocal = staticCompositionLocalOf<EventDesk?> { null }
+private val LocalEventActions = staticCompositionLocalOf<((Radar) -> Unit)?> { null }
+private val LocalEventDesk = staticCompositionLocalOf<EventDesk?> { null }
 
 @Composable internal fun EventHost(vm: MainScreenViewModel, content: @Composable () -> Unit) {
     val scope = rememberCoroutineScope()
@@ -34,12 +34,12 @@ private val deskLocal = staticCompositionLocalOf<EventDesk?> { null }
             Unit
         }
     }
-    CompositionLocalProvider(actions provides send, deskLocal provides vm.events, content = content)
+    CompositionLocalProvider(LocalEventActions provides send, LocalEventDesk provides vm.events, content = content)
 }
 
 @Composable internal fun EventButton(label: String) {
-    val desk = deskLocal.current ?: return
-    val send = actions.current ?: return
+    val desk = LocalEventDesk.current ?: return
+    val send = LocalEventActions.current ?: return
     val alert = if (label == "EVENTS") desk.banner.collectAsState().value else null
     val fault = desk.fault.collectAsState().value
     TextButton(onClick = { send(Radar.Events(label)) },contentPadding = PaddingValues(horizontal = 6.dp)) {
@@ -59,16 +59,16 @@ private fun utc(ms: Long) = Instant.ofEpochMilli(ms).truncatedTo(ChronoUnit.SECO
 private fun Entry.record() = Record(id,session,mode.name,source,track,topic.name,reason,status,
     start.toEpochMilli(),updated.toEpochMilli(),listOfNotNull(aircraft?.flight?.callsign,
         aircraft?.identity?.registration,aircraft?.identity?.aircraftType).joinToString(" "),
-    aircraft?.position?.barometricAltitudeMeters,aircraft?.position?.geometricAltitudeMeters)
+    aircraft?.position?.barometricAltitudeMeters,aircraft?.position?.geometricAltitudeMeters,revision)
 
 @Composable internal fun EventScreen(desk: EventDesk, initial: String, radar: RadarUiState,
                                     settings: InstrumentSettings, modifier: Modifier) {
-    val send = actions.current ?: return
+    val send = LocalEventActions.current ?: return
     val tab = remember { mutableStateOf(if (initial == "RULES") "WATCHLIST" else initial) }
     val owner by desk.current.collectAsState()
     val options by desk.options.collectAsState()
     val error by desk.fault.collectAsState()
-    val target = remember { radar.selectedAircraft }
+    val target = remember { radar.selectedAircraft.takeIf { initial in listOf("SPECIAL","WATCHLIST") } }
     val key = remember { radar.selectedTrackKey?.recordKey() }
     val session = remember { desk.current.value?.session }
     BackHandler { send(Radar.Events(null)) }
@@ -86,7 +86,7 @@ private fun Entry.record() = Record(id,session,mode.name,source,track,topic.name
             color = AtmColors.Caution)
         if (error.isNotBlank()) Text(error,color = AtmColors.Warning)
         when (tab.value) {
-            "EVENTS" -> Events(desk,settings,key)
+            "EVENTS" -> Events(desk,settings,key,radar,owner?.session,send)
             "HISTORY" -> if (owner?.persistent == true && session != null && key != null)
                 History(desk,session,key,settings) else Text("Select a SIM or REPLAY aircraft. LIVE storage unavailable.")
             else -> options?.let { Rules(tab.value,it,target,send) } ?: Text("Reading settings…")
@@ -94,7 +94,8 @@ private fun Entry.record() = Record(id,session,mode.name,source,track,topic.name
     }
 }
 
-@Composable private fun Events(desk: EventDesk, settings: InstrumentSettings, key: String?) {
+@Composable private fun Events(desk: EventDesk, settings: InstrumentSettings, key: String?,
+                               radar: RadarUiState, session: String?, send: (Radar) -> Unit) {
     var topic by remember { mutableStateOf<Topic?>(null) }
     var period by remember { mutableIntStateOf(0) }
     var selected by remember { mutableStateOf<Record?>(null) }
@@ -113,6 +114,7 @@ private fun Entry.record() = Record(id,session,mode.name,source,track,topic.name
             val active = desk.live.value.filter { (topic == null || it.topic == topic) &&
                 (!one || key == it.track) && it.updated >= since }.map { it.record() }
             rows = active + saved.second
+            selected = selected?.let { old -> rows.firstOrNull { it.id == old.id && it.revision == old.revision } }
             total = active.distinctBy { it.id }.size + saved.first
             delay(1500)
         }
@@ -146,12 +148,19 @@ private fun Entry.record() = Record(id,session,mode.name,source,track,topic.name
         }
         val pick = selected
         if (pick != null) {
-            val r = rows.firstOrNull { it.id == pick.id && it.reason == pick.reason } ?: pick
+            val r = pick
             Column(Modifier.weight(1f),verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("${r.mode} · ${r.source} · ${r.status}",color = AtmColors.Primary)
                 Text("${r.track}   ${r.label}   ${r.reason}")
                 Text("${utc(r.start)} — ${utc(r.updated)}")
                 Text(eventHeight(r.baro,r.geo,settings.altitudeUnit))
+                if (r.status == "ACTIVE" && session == r.session) {
+                    radar.airspace.targets.keys.singleOrNull { it.recordKey() == r.track }?.let { track ->
+                        TextButton(onClick = { send(Radar.SelectEventTrack(r.session,track)) }) {
+                            Text("SELECT + FOLLOW")
+                        }
+                    }
+                }
                 if (r.track.isNotEmpty() && r.mode != "LIVE") History(desk,r.session,r.track,settings)
             }
         }
@@ -178,8 +187,7 @@ private fun Entry.record() = Record(id,session,mode.name,source,track,topic.name
 }
 
 private fun eventHeight(baro: Double?, geo: Double?, unit: AltitudeUnit): String {
-    val m = baro ?: geo ?: return "---"
-    return (if (baro != null) "BARO " else "GEO ") + altitudeValue(m,unit).toInt() + " " + unit.name
+    return com.yenot.atm01.core.domain.units.height(baro,geo,unit)?.display() ?: "---"
 }
 
 @Composable private fun Rules(tab: String, options: EventOptions, target: com.yenot.atm01.core.model.Aircraft?,

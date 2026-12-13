@@ -153,7 +153,9 @@ internal fun DrawScope.drawAircraftTags(tags: PreparedAircraftTags, paint: Paint
         ink.ageMark?.let { color ->
             drawLine(color, Offset(left, top), Offset(left + tag.text.width.toFloat(), top), 1.dp.toPx())
         }
-        paint.color = ink.color.toArgb()
+        paint.color = if (!mark.confirmedEmergency &&
+            mark.state == com.yenot.atm01.core.domain.tracking.TrackState.CURRENT)
+            androidx.compose.ui.graphics.Color(0xFF80FF76).toArgb() else ink.color.toArgb()
         drawIntoCanvas { canvas ->
             tag.text.lines.forEachIndexed { index, text ->
                 canvas.nativeCanvas.drawText(text, left + style.padding.toFloat(),

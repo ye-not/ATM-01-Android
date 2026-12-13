@@ -69,7 +69,8 @@ class LiveDiagnosticsTest {
     fun localLimitShownWithTransportStopped() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val directory = File(compose.activity.noBackupFilesDir, UUID.randomUUID().toString()).apply { mkdirs() }
-        val time = System.currentTimeMillis()
+        // 270k attempts at 10 s span 31.25 days. Keep them inside 32 UTC buckets.
+        val time = Instant.parse("2026-07-01T12:00:00Z").toEpochMilli()
         val budget = LiveBudget()
         repeat(LOCAL_LIMIT - 1) { budget.reserve(time - (LOCAL_LIMIT - it) * 10000L, 10000) }
         android.util.AtomicFile(File(directory, "flyitalyadsb.attempts")).replace(budget::write)

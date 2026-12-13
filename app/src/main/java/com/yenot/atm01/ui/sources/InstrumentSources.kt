@@ -208,7 +208,7 @@ internal class InstrumentSources(
                 if (active != null) {
                     stop()
                     active.source.reset()
-                    startSimulator(active.source, active.query)
+                    startSimulator(active.source, active.query, restored = true)
                 } else replay?.let { session ->
                     observeAgain(session) { session.restart() }
                 }
@@ -217,9 +217,9 @@ internal class InstrumentSources(
         Unit
     }
 
-    private suspend fun startSimulator(source: SyntheticAircraftSource, query: AircraftQuery) {
+    private suspend fun startSimulator(source: SyntheticAircraftSource, query: AircraftQuery, restored: Boolean = false) {
         val tracker = AircraftTracker(source.info.id, policy, source.clock)
-        events?.bind(tracker, DataSourceType.SIMULATOR)
+        events?.bind(tracker, DataSourceType.SIMULATOR, restored)
         val clock = tracker::motionTime
         showFrame(InstrumentFrame(tracker.snapshots.value, SIMULATOR_LABEL, clock, clearSelection = true))
         val collection = scope.launch { tracker.collect(source, query, ticks()) }

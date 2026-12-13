@@ -55,7 +55,7 @@ data class EventOptions(
 data class Entry(val id: String, val topic: Topic, val mode: DataSourceType, val session: String,
                  val source: String, val track: String, val start: Instant, val updated: Instant,
                  val status: String, val reason: String, val aircraft: Aircraft? = null, val revision: Int = 0)
-data class Fix(val track: String, val position: AircraftPosition)
+data class Fix(val track: String, val position: AircraftPosition, val source: String)
 data class Delta(val entries: List<Entry>, val fixes: List<Fix>, val alerts: List<Entry>,
                  val promotions: Map<String,String> = emptyMap())
 fun TrackKey.recordKey() = "${kind.name}:$value"
@@ -111,7 +111,7 @@ class Journal(val mode: DataSourceType, val source: String, val session: String 
             val time = p?.updatedAt
             if (p != null && time != null && time > (lastFix[track] ?: Instant.MIN)) {
                 lastFix[track] = time
-                if (persistent) fixes += Fix(track,p)
+                if (persistent && a.providerId == null && a.sourceId == source) fixes += Fix(track,p,source)
             }
             val other = if (key.kind == TrackKeyKind.ICAO24) remote.remove(key.value.lowercase()) else null
             val emergency = snapshot.emergencies[key] ?: other?.takeIf {
@@ -165,6 +165,9 @@ class Journal(val mode: DataSourceType, val source: String, val session: String 
         }
         return Delta(entries,fixes,alerts,promotions)
     }
+
+    fun information(now: Instant, message: String) =
+        Delta(listOf(system(now,message)),emptyList(),emptyList())
 
     private fun system(now: Instant, reason: String) = Entry(UUID.randomUUID().toString(),
         Topic.SYSTEM,mode,session,source,"",now,now,"INFO",reason)

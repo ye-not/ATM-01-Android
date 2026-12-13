@@ -30,12 +30,12 @@ class RadarSymbolsBenchmarkTest {
     @Test
     fun paletteKeepsEmergencyRedAndIndicatesStaleAndLostData() {
         val mark = RadarTargetMark(ScreenPoint(0.0, 0.0), AircraftSymbol.AIRPLANE, null, TrackState.CURRENT, false)
-        assertEquals(AtmColors.Active, symbolInk(mark).color)
-        assertEquals(AtmColors.Caution, symbolInk(mark.copy(state = TrackState.STALE)).color)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF59FF55), symbolInk(mark).color)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFFFFD740), symbolInk(mark.copy(state = TrackState.STALE)).color)
         assertTrue(symbolInk(mark.copy(state = TrackState.LOST)).color.alpha < 1f)
         for (state in TrackState.entries) {
             val emergency = symbolInk(mark.copy(state = state, confirmedEmergency = true))
-            assertEquals(AtmColors.Warning, emergency.color.copy(alpha = 1f))
+            assertEquals(androidx.compose.ui.graphics.Color(0xFFFF4545), emergency.color.copy(alpha = 1f))
             assertEquals(state != TrackState.CURRENT, emergency.ageMark != null)
             assertEquals(state == TrackState.LOST, emergency.color.alpha < 1f)
         }

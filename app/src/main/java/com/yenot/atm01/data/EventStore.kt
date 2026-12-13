@@ -8,7 +8,7 @@ import java.time.Duration
 
 internal data class Record(val id: String, val session: String, val mode: String, val source: String,
     val track: String, val category: String, val reason: String, val status: String,
-    val start: Long, val updated: Long, val label: String, val baro: Double?, val geo: Double?)
+    val start: Long, val updated: Long, val label: String, val baro: Double?, val geo: Double?, val revision: Int)
 
 internal data class Sample(val session: String, val time: Long, val lat: Double, val lon: Double,
                            val baro: Double?, val geo: Double?)
@@ -61,6 +61,10 @@ internal class EventStore(private val dir: File, private val limit: Long = 256L 
     fun save(owner: Journal, delta: Delta, saved: Long) {
         if (!owner.persistent) return
         require(delta.entries.all { it.mode == owner.mode && it.session == owner.session && it.source == owner.source })
+        require(delta.fixes.all { it.source == owner.source })
+        require(delta.entries.all { row ->
+            row.aircraft?.let { it.sourceId == owner.source && it.providerId == null } ?: true
+        })
         if (delta.entries.isNotEmpty() || delta.promotions.isNotEmpty()) db("events").transaction {
             for ((old,new) in delta.promotions)
                 execSQL("UPDATE episodes SET track=? WHERE session=? AND track=?",arrayOf(new,owner.session,old))
@@ -109,11 +113,15 @@ internal class EventStore(private val dir: File, private val limit: Long = 256L 
         trim(history)
     }
 
-    fun list(since: Long, topic: Topic?, track: String? = null): Pair<Int,List<Record>> {
+    fun list(since: Long, topic: Topic?, track: String? = null, session: String? = null): Pair<Int,List<Record>> {
         val args = mutableListOf(since.toString())
         var clause = "saved>=?"
         if (topic != null) { clause += " AND category=?"; args += topic.name }
-        if (track != null) { clause += " AND track=?"; args += track }
+        if (track != null) {
+            clause += " AND track=? AND session=?"
+            args += track
+            args += requireNotNull(session)
+        }
         val database = db("events")
         val count = database.rawQuery("SELECT count(DISTINCT id) FROM episodes WHERE $clause",args.toTypedArray())
             .use { it.moveToFirst(); it.getInt(0) }
@@ -121,7 +129,7 @@ internal class EventStore(private val dir: File, private val limit: Long = 256L 
             args.toTypedArray()).use { c -> buildList {
             while (c.moveToNext()) add(Record(c.getString(0),c.getString(1),c.getString(2),c.getString(3),
                 c.getString(4),c.getString(5),c.getString(6),c.getString(7),c.getLong(8),c.getLong(9),
-                c.getString(10),if (c.isNull(11)) null else c.getDouble(11),if (c.isNull(12)) null else c.getDouble(12)))
+                c.getString(10),if (c.isNull(11)) null else c.getDouble(11),if (c.isNull(12)) null else c.getDouble(12),c.getInt(14)))
         } }
     }
 

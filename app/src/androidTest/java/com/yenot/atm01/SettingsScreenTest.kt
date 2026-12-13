@@ -88,7 +88,7 @@ class SettingsScreenTest {
         ActivityScenario.launch(MainActivity::class.java).use {
             open()
             choose("Distance: NM", "KM")
-            choose("Altitude: FT", "M")
+            choose("Altitude: AUTO", "M")
             choose("Speed: KT", "KMH")
             choose("Vertical speed: FPM", "MPS")
             choose("Initial range: 80 KM", "40 KM")

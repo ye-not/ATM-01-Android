@@ -211,7 +211,8 @@ class RadarLocalMapTest {
                         val r = Color.red(color)
                         val g = Color.green(color)
                         val b = Color.blue(color)
-                        if (r in 135..172 && g in 155..198 && b in 150..191 && b > r + 10) ring++
+                        // Settlement ring #A9C3BC at 68% opacity over radar background.
+                        if (r in 96..123 && g in 117..146 && b in 111..141 && b > r + 10 && g > b) ring++
                         if (g > 160 && g > r + 65 && g > b + 35) aircraft++
                     }
                     aircraft >= 3 && (!visible || ring >= 2)
@@ -230,16 +231,22 @@ class RadarLocalMapTest {
 
     // The test area contains water even at the most detailed test range.
     private fun expectedFill(profile: MapProfile) = when (profile) {
-        MapProfile.GEO -> 0xFF1F454A.toInt()
-        MapProfile.NAV -> 0xFF172F40.toInt()
+        MapProfile.GEO -> 0xFF193639.toInt()
+        MapProfile.NAV -> 0xFF132732.toInt()
         else -> null
     }
 
     private fun Bitmap.waterFill(bounds: Rect): Int? {
+        val waterColors = listOfNotNull(expectedFill(MapProfile.GEO), expectedFill(MapProfile.NAV))
         for (y in bounds.top.toInt() until bounds.bottom.toInt() step 8) {
             for (x in bounds.left.toInt() until bounds.right.toInt() step 8) {
                 val pixel = getPixel(x, y)
-                if (pixel == expectedFill(MapProfile.GEO) || pixel == expectedFill(MapProfile.NAV)) return pixel
+                // GPU alpha blending can round an individual channel either way.
+                for (fill in waterColors) {
+                    if (kotlin.math.abs(Color.red(pixel) - Color.red(fill)) <= 1 &&
+                        kotlin.math.abs(Color.green(pixel) - Color.green(fill)) <= 1 &&
+                        kotlin.math.abs(Color.blue(pixel) - Color.blue(fill)) <= 1) return fill
+                }
             }
         }
         return null

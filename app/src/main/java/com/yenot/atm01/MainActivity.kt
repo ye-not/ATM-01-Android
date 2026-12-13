@@ -209,10 +209,12 @@ open class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        viewModel.events?.foreground = true
         viewModel.foreground()
     }
 
     override fun onStop() {
+        viewModel.events?.foreground = false
         viewModel.stopLocation()
         super.onStop()
     }

@@ -9,7 +9,9 @@ data class ObservationCenter(val latitudeDegrees: Double, val longitudeDegrees: 
 }
 
 enum class DistanceUnit { NM, KM }
-enum class AltitudeUnit { FT, M }
+enum class AltitudeUnit { AUTO, FL, FT, M;
+    val filterUnit get() = if (this == M) M else FT
+}
 enum class SpeedUnit { KT, KMH }
 enum class VerticalSpeedUnit { FPM, MPS }
 
@@ -17,7 +19,7 @@ data class InstrumentSettings(
     val observationCenter: ObservationCenter? = null,
     val distanceUnit: DistanceUnit = DistanceUnit.NM,
     val initialRangeMeters: Double = RadarRanges.closestMeters(RadarRanges.DEFAULT_METERS, distanceUnit),
-    val altitudeUnit: AltitudeUnit = AltitudeUnit.FT,
+    val altitudeUnit: AltitudeUnit = AltitudeUnit.AUTO,
     val speedUnit: SpeedUnit = SpeedUnit.KT,
     val verticalSpeedUnit: VerticalSpeedUnit = VerticalSpeedUnit.FPM,
     val historyRetention: Duration = Duration.ofDays(7),
@@ -25,7 +27,8 @@ data class InstrumentSettings(
     val keepScreenOn: Boolean = true,
     val radar: RadarPreferences = RadarPreferences(),
     val mapProfile: com.yenot.atm01.core.domain.maps.MapProfile = com.yenot.atm01.core.domain.maps.MapProfile.OFF,
-    val cacheMiB: Int = 512
+    val cacheMiB: Int = 512,
+    val vectorAnimation: Boolean = true
 ) {
     init {
         require(cacheMiB in setOf(256,512,1024,2048,5120))

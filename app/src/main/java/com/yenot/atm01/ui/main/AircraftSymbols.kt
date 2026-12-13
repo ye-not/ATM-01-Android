@@ -20,11 +20,11 @@ internal data class SymbolInk(val color: Color, val ageMark: Color?)
 internal fun symbolInk(mark: RadarTargetMark): SymbolInk {
     val alpha = if (mark.state == TrackState.LOST) 0.48f else 1f
     val base = when {
-        mark.confirmedEmergency -> AtmColors.Warning
-        mark.state == TrackState.CURRENT -> AtmColors.Active
-        else -> AtmColors.Caution
+        mark.confirmedEmergency -> Color(0xFFFF4545)
+        mark.state == TrackState.CURRENT -> Color(0xFF59FF55)
+        else -> Color(0xFFFFD740)
     }
-    val ageMark = AtmColors.Caution.copy(alpha = alpha)
+    val ageMark = Color(0xFFFFD740).copy(alpha = alpha)
         .takeIf { mark.confirmedEmergency && mark.state != TrackState.CURRENT }
     return SymbolInk(base.copy(alpha = alpha), ageMark)
 }

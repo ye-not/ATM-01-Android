@@ -1,5 +1,11 @@
 package com.yenot.atm01.ui.main
 
+import com.yenot.atm01.core.domain.tracking.TrackState
+
+import androidx.compose.ui.graphics.Color
+
+import androidx.compose.ui.draw.alpha
+
 import androidx.compose.runtime.collectAsState
 
 import androidx.compose.foundation.Canvas
@@ -123,7 +129,7 @@ fun RadarDisplay(
                     enabled = onRadarInput != null,
                     onClick = { onRadarInput?.invoke(RadarInputMapper.ALERTS, InputAction.Tap) }
                 )
-                RadarFilterControl(state.filters, settings.altitudeUnit, onRadarInput)
+                RadarFilterControl(state.filters, settings.altitudeUnit.filterUnit, onRadarInput)
                 if (mapTiles != null) {
                     RadarZoomButton(
                         symbol = "MAP ${state.mapProfile}",
@@ -193,7 +199,7 @@ fun RadarDisplay(
             }
         }
 
-        RadarScope(ranges, state, onRadarInput, testData, TagUnits(settings), motionTime, mapTiles,
+        RadarScope(ranges, state, onRadarInput, testData, TagUnits(settings), motionTime, mapTiles, settings.vectorAnimation,
             Modifier.weight(1f).fillMaxWidth())
     }
 }
@@ -254,6 +260,7 @@ private fun RadarScope(
     units: TagUnits,
     motionTime: (() -> TrackingPredictionTime)?,
     mapTiles: MapTiles?,
+    animate: Boolean,
     modifier: Modifier
 ) {
     var size by remember { mutableStateOf(IntSize.Zero) }
@@ -346,7 +353,7 @@ private fun RadarScope(
         contentAlignment = Alignment.Center) {
         if (viewport != null) {
             if (mapTiles != null) {
-                RadarMapLayer(geometry, mapTiles, state.mapProfile, Modifier.matchParentSize())
+                RadarMapLayer(geometry, mapTiles, state.mapProfile, Modifier.matchParentSize().alpha(0.68f))
             }
             if (mapTiles?.openFreeMap == true && state.mapProfile != com.yenot.atm01.core.domain.maps.MapProfile.OFF) {
                 val progress = mapTiles.updates.collectAsState().value
@@ -384,7 +391,7 @@ private fun RadarScope(
                 RadarTrails(geometry, airspace.history, published?.airspace?.history, state.trailMode, motionTime, Modifier.matchParentSize(), testData, hiddenTracks)
             }
             if (vectorsVisible && marks.any { it.vectorEnd != null }) {
-                RadarVectors(marks, Modifier.matchParentSize().testTag("aircraftVectors"))
+                RadarVectors(marks, animate, Modifier.matchParentSize().testTag("aircraftVectors"))
             }
             if (marks.isNotEmpty()) AircraftSymbols(marks, Modifier.matchParentSize().testTag("aircraftSymbols"))
             marks.firstOrNull { selection != null && it.key == selection }?.let { selected ->
@@ -425,13 +432,28 @@ private fun RadarScope(
 }
 
 @Composable
-private fun RadarVectors(marks: List<RadarTargetMark>, modifier: Modifier) {
+private fun RadarVectors(marks: List<RadarTargetMark>, animate: Boolean, modifier: Modifier) {
+    val pulse = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    val enabled = animate && marks.any { it.vectorEnd != null && it.state == TrackState.CURRENT }
+    LaunchedEffect(enabled) {
+        if (enabled) while (true) {
+            pulse.floatValue = (android.os.SystemClock.elapsedRealtime() % 2_000L) / 2_000f
+            kotlinx.coroutines.delay(32)
+        }
+    }
     Canvas(modifier) {
         val dash = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 3.dp.toPx()))
         for (mark in marks) {
             val end = mark.vectorEnd ?: continue
-            drawLine(symbolInk(mark).color, Offset(mark.point.xPixels.toFloat(), mark.point.yPixels.toFloat()),
-                Offset(end.xPixels.toFloat(), end.yPixels.toFloat()), AtmDimensions.BorderWidth.toPx(), pathEffect = dash)
+            val start = Offset(mark.point.xPixels.toFloat(), mark.point.yPixels.toFloat())
+            val finish = Offset(end.xPixels.toFloat(), end.yPixels.toFloat())
+            val normal = !mark.confirmedEmergency && mark.state == TrackState.CURRENT
+            val color = if (normal) Color(0xFF36BF46) else symbolInk(mark).color
+            drawLine(color,start,finish,AtmDimensions.BorderWidth.toPx(),pathEffect = dash)
+            if (enabled && mark.state == TrackState.CURRENT) {
+                val point = start + (finish - start) * pulse.floatValue
+                drawCircle(if (normal) Color(0xFF80FF76) else color,2.dp.toPx(),point)
+            }
         }
     }
 }

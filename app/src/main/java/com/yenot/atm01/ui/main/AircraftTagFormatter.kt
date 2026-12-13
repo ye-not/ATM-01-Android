@@ -20,11 +20,9 @@ internal fun formatTag(aircraft: Aircraft, units: TagUnits, full: Boolean): List
         ?: aircraft.identity.icao24?.uppercase(Locale.ROOT)?.let { "ICAO $it" }
         ?: "---"
     val position = aircraft.position
-    val barometric = position?.barometricAltitudeMeters
-    val altitude = barometric ?: position?.geometricAltitudeMeters
-    val kind = if (barometric != null) "BARO" else if (altitude != null) "GEO" else "ALT"
-    val height = compactValue(altitude?.let { altitudeValue(it, units.altitude) }, units.altitude.name)
-    val basic = listOf(name, "$kind $height")
+    val height = com.yenot.atm01.core.domain.units.height(position?.barometricAltitudeMeters,
+        position?.geometricAltitudeMeters,units.altitude)
+    val basic = listOf(name, height?.display() ?: "ALT ---")
     if (!full) return basic
 
     val speed = compactValue(aircraft.motion.groundSpeedMetersPerSecond?.let { speedValue(it, units.speed) },

@@ -227,6 +227,8 @@ class OperationalLiveTest {
     }
 
     @Test fun lastAllowedAttemptAndPause() = runBlocking {
+        // Before 06:00 UTC a 31.25-day fixture can straddle 33 calendar days.
+        time = Instant.parse("2026-07-01T12:00:00Z").toEpochMilli()
         val counts = LiveBudget()
         repeat(LOCAL_LIMIT - 1) { counts.reserve(time - (LOCAL_LIMIT - it) * 10000L, 10000) }
         AtomicFile(File(directory, "flyitalyadsb.attempts")).replace(counts::write)

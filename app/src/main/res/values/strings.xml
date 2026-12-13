@@ -24,6 +24,7 @@
     <string name="aircraft_registration">REGISTRATION</string>
     <string name="aircraft_type">TYPE</string>
     <string name="aircraft_icao24">ICAO24</string>
+    <string name="aircraft_geo_altitude">GEO ALTITUDE</string>
     <string name="aircraft_baro_altitude">BARO ALTITUDE</string>
     <string name="aircraft_ground_speed">GROUND SPEED</string>
     <string name="aircraft_track">TRACK</string>
