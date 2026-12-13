@@ -60,8 +60,14 @@ data class Delta(val entries: List<Entry>, val fixes: List<Fix>, val alerts: Lis
                  val promotions: Map<String,String> = emptyMap())
 fun TrackKey.recordKey() = "${kind.name}:$value"
 
+/** Independent, already confirmed active episodes. No geographic query or second tracker. */
+fun interface GlobalEmergencyChannel {
+    fun active(): List<AviationEvent>
+}
+
 /** Inputs are already ordered, reconciled and aged by the single tracker. */
-class Journal(val mode: DataSourceType, val source: String, val session: String = UUID.randomUUID().toString()) {
+class Journal(val mode: DataSourceType, val source: String, val session: String = UUID.randomUUID().toString(),
+              private val global: GlobalEmergencyChannel? = null) {
     val persistent get() = mode != DataSourceType.LIVE
     private val open = mutableMapOf<Pair<String,Topic>,Entry>()
     private val lastFix = mutableMapOf<String,Instant>()
@@ -80,6 +86,10 @@ class Journal(val mode: DataSourceType, val source: String, val session: String 
                 entries += system(now,it)
             }
         }
+        val remote = global?.active().orEmpty().asSequence()
+            .filter { it.state == AviationEventState.ACTIVE && it.identity.icao24 != null && it.lastObservedAt <= now }
+            .take(1000).groupBy { it.identity.icao24!!.lowercase() }
+            .mapValues { it.value.maxBy { e -> e.lastObservedAt } }.toMutableMap()
         for ((key, target) in snapshot.targets) {
             val track = key.recordKey()
             present += track
@@ -103,7 +113,10 @@ class Journal(val mode: DataSourceType, val source: String, val session: String 
                 lastFix[track] = time
                 if (persistent) fixes += Fix(track,p)
             }
-            val emergency = snapshot.emergencies[key]
+            val other = if (key.kind == TrackKeyKind.ICAO24) remote.remove(key.value.lowercase()) else null
+            val emergency = snapshot.emergencies[key] ?: other?.takeIf {
+                a.squawk == null || it.lastObservedAt > (target.lastObservedAt ?: Instant.MIN)
+            }
             var alert: Entry? = null
             fun match(topic: Topic, reason: String, at: Instant) {
                 val index = track to topic
@@ -127,6 +140,23 @@ class Journal(val mode: DataSourceType, val source: String, val session: String 
                     match(topic,matches.joinToString { it.name },target.lastObservedAt ?: now)
             }
             alert?.let { alerts += it }
+        }
+        for ((icao, event) in remote) {
+            val track = TrackKey(source,TrackKeyKind.ICAO24,icao).recordKey()
+            val index = track to Topic.EMERGENCY
+            seen += index
+            val old = open[index]
+            if (old != null && old.updated >= event.lastObservedAt) continue
+            val reason = event.category.squawk
+            val change = old != null && old.reason != reason
+            if (change) entries += old!!.copy(status = "CHANGED",updated = event.lastObservedAt)
+            val row = Entry(old?.id ?: event.id.toString(),Topic.EMERGENCY,mode,session,source,track,
+                old?.start ?: event.firstObservedAt,event.lastObservedAt,"ACTIVE",reason,
+                Aircraft(event.identity,flight = AircraftFlight(event.callsign),sourceId = event.sourceId,
+                    receivedAt = event.lastObservedAt),(old?.revision ?: 0) + if (change) 1 else 0)
+            open[index] = row
+            entries += row
+            if (old == null || change) alerts += row
         }
         lastFix.keys.retainAll(present)
         for (index in open.keys.toList()) if (index !in seen) {

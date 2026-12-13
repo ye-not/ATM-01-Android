@@ -93,6 +93,11 @@ internal fun AircraftInfoPanel(
             color = AtmColors.Primary,
             style = AtmTypography.InstrumentTitle
         )
+        if (selectedAircraft != null) androidx.compose.foundation.layout.Row {
+            EventButton("HISTORY")
+            EventButton("WATCHLIST")
+            EventButton("SPECIAL")
+        }
         if (emergency != null) {
             Text("${emergency.squawk} · ${emergency.label}", color = AtmColors.Warning, style = AtmTypography.InstrumentLabel)
         }

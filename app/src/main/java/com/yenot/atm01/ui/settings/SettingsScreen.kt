@@ -90,6 +90,7 @@ internal fun SettingsScreen(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("ATM-01 / SETTINGS", Modifier.weight(1f), color = AtmColors.Primary, style = AtmTypography.InstrumentTitle)
+            if (!editor.saving) com.yenot.atm01.ui.main.EventButton("RULES")
             if (radar != null) for (name in listOf("GENERAL", "MAPS", "LOCATION")) {
                 OutlinedButton(enabled = !editor.saving, onClick = {
                     focus.clearFocus()
@@ -282,7 +283,7 @@ private fun DataStorage(draft: SettingsDraft, enabled: Boolean, onEdit: ((Settin
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier.fillMaxWidth()
         )
-        Text("History storage is not implemented yet.", color = AtmColors.TextSecondary, style = AtmTypography.Status)
+        Text("SIM / REPLAY · 256 MiB maximum · oldest samples expire first", color = AtmColors.TextSecondary, style = AtmTypography.Status)
     }
 }
 

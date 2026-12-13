@@ -134,6 +134,7 @@ open class MainActivity : ComponentActivity() {
                 val sourceControls = viewModel.sourceControls.collectAsStateWithLifecycle().value.copy(provider = provider)
                 val network by networkUpdates.collectAsStateWithLifecycle(initialValue = NetworkDiagnostics())
                 var diagnosticsOpen by rememberSaveable { mutableStateOf(false) }
+                com.yenot.atm01.ui.main.EventHost(viewModel) {
                 Scaffold(
                     modifier = Modifier.fillMaxSize(),
                     contentWindowInsets = if (settings?.immersiveMode == false) {
@@ -144,7 +145,11 @@ open class MainActivity : ComponentActivity() {
                 ) { innerPadding ->
                     val contentModifier = Modifier.fillMaxSize().padding(innerPadding).consumeWindowInsets(innerPadding)
                     val openEditor = editor
-                    if (openEditor != null) {
+                    val desk = viewModel.events
+                    val panel = desk?.panel?.collectAsStateWithLifecycle()?.value
+                    if (desk != null && panel != null && settings != null) {
+                        com.yenot.atm01.ui.main.EventScreen(desk, panel, state.radar, settings, contentModifier)
+                    } else if (openEditor != null) {
                         SettingsScreen(
                             openEditor, settingsAvailable, viewModel::editSettings,
                             viewModel::applySettings, viewModel::closeSettings, contentModifier, provider, state.radar
@@ -181,6 +186,7 @@ open class MainActivity : ComponentActivity() {
                             )
                         }
                     }
+                }
                 }
             }
         }

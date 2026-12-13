@@ -59,6 +59,43 @@ class AircraftTrackerTest {
         assertFalse(Journal(DataSourceType.LIVE,SOURCE).persistent)
     }
 
+    @Test fun coalescesWatchAndSpecialWithoutMatchingSubstrings() = runTest {
+        val rules = EventOptions.factory + Rule(MatchField.CALLSIGN,setOf("TEST1"),"demo")
+        val owner = Journal(DataSourceType.SIMULATOR,SOURCE)
+        val a = aircraft().copy(identity = AircraftIdentity("test-a", aircraftType = "IL-76"),
+            flight = AircraftFlight(" test1 "))
+        assertTrue(EventOptions(rules).valid())
+        assertFalse(EventOptions(rules + rules.last()).valid())
+        assertFalse(rules.last().matches(a.copy(flight = AircraftFlight("TEST10"))))
+        send(a)
+        val first = owner.frame(current,clock.utc,rules)
+        assertEquals(2,first.entries.count { it.topic != Topic.SYSTEM })
+        assertEquals(1,first.alerts.size)
+        assertFalse(EventOptions().sounds(first.alerts.single()))
+        assertTrue(EventOptions(simulatorSound = true).sounds(first.alerts.single()))
+        assertTrue(owner.frame(current,clock.utc,rules).alerts.isEmpty())
+        clock.moveTo(20)
+        tracker.advanceTime()
+        assertTrue(owner.frame(current,clock.utc,rules).alerts.isEmpty())
+        clock.moveTo(31)
+        tracker.advanceTime()
+        assertTrue(owner.frame(current,clock.utc,rules).entries.any { it.status == "REMOVED" })
+        clock.moveTo(32)
+        send(a.copy(position=aircraft(positionTime=32).position,receivedAt=clock.utc))
+        assertEquals(1,owner.frame(current,clock.utc,rules).alerts.size)
+    }
+
+    @Test fun independentGlobalAndLocalShareOneEpisode() = runTest {
+        send(aircraft("a","abcdef").copy(squawk = "7700"))
+        val global = GlobalEmergencyChannel { current.emergencies.values.toList() }
+        val journal = Journal(DataSourceType.SIMULATOR,SOURCE,global = global)
+        val remote = journal.frame(AirspaceSnapshot.NO_SOURCE,clock.utc).alerts.single()
+        val local = journal.frame(current,clock.utc)
+        assertTrue(local.alerts.isEmpty())
+        assertTrue(local.entries.filter { it.topic == Topic.EMERGENCY }.all { it.id == remote.id })
+        assertTrue(journal.frame(AirspaceSnapshot.NO_SOURCE,clock.utc).alerts.isEmpty())
+    }
+
     private val clock = ManualClock()
     private val query = AircraftQuery(55.0, 37.0, 100_000.0)
     private val tracker = AircraftTracker(SOURCE, TrackingPolicy(seconds(10), seconds(20), seconds(30), 4), clock)

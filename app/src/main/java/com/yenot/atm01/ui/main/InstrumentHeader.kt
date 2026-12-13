@@ -39,6 +39,7 @@ internal fun InstrumentHeader(
         Text(stringResource(R.string.app_name), color = AtmColors.Primary, style = AtmTypography.InstrumentTitle)
         Text(stringResource(source.label), color = source.tone.color, style = AtmTypography.InstrumentTitle)
         UtcClock()
+        EventButton("EVENTS")
         if (credit) com.yenot.atm01.ui.settings.FlightCredit()
         if (onSettings != null || onDiagnostics != null) {
             Row {

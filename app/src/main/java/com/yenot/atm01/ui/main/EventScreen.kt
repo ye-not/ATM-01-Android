@@ -1,0 +1,269 @@
+package com.yenot.atm01.ui.main
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import com.yenot.atm01.core.designsystem.theme.AtmColors
+import com.yenot.atm01.core.domain.control.*
+import com.yenot.atm01.core.domain.control.ControlCommand.Radar
+import com.yenot.atm01.core.domain.events.*
+import com.yenot.atm01.core.domain.settings.*
+import com.yenot.atm01.data.EventDesk
+import com.yenot.atm01.data.Record
+import com.yenot.atm01.data.Sample
+import java.time.Instant
+import java.time.temporal.ChronoUnit
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+private val actions = staticCompositionLocalOf<((Radar) -> Unit)?> { null }
+private val deskLocal = staticCompositionLocalOf<EventDesk?> { null }
+
+@Composable internal fun EventHost(vm: MainScreenViewModel, content: @Composable () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val send = remember(vm) {
+        { command: Radar ->
+            scope.launch { vm.dispatch(CommandRequest(command, InputOrigin.TOUCHSCREEN, Instant.now())) }
+            Unit
+        }
+    }
+    CompositionLocalProvider(actions provides send, deskLocal provides vm.events, content = content)
+}
+
+@Composable internal fun EventButton(label: String) {
+    val desk = deskLocal.current ?: return
+    val send = actions.current ?: return
+    val alert = if (label == "EVENTS") desk.banner.collectAsState().value else null
+    val fault = desk.fault.collectAsState().value
+    TextButton(onClick = { send(Radar.Events(label)) },contentPadding = PaddingValues(horizontal = 6.dp)) {
+        Text(when {
+            alert != null -> "EVENTS · ${alert.reason.take(16)} ${alert.aircraft?.flight?.callsign.orEmpty()}"
+            fault.isNotBlank() -> "$label !"
+            else -> label
+        },color = when (alert?.topic) {
+            Topic.EMERGENCY -> Color(0xFFFF4545)
+            Topic.SPECIAL,Topic.WATCHLIST -> Color(0xFFFFD740)
+            else -> AtmColors.Primary
+        },maxLines = 1)
+    }
+}
+
+private fun utc(ms: Long) = Instant.ofEpochMilli(ms).truncatedTo(ChronoUnit.SECONDS).toString()
+private fun Entry.record() = Record(id,session,mode.name,source,track,topic.name,reason,status,
+    start.toEpochMilli(),updated.toEpochMilli(),listOfNotNull(aircraft?.flight?.callsign,
+        aircraft?.identity?.registration,aircraft?.identity?.aircraftType).joinToString(" "),
+    aircraft?.position?.barometricAltitudeMeters,aircraft?.position?.geometricAltitudeMeters)
+
+@Composable internal fun EventScreen(desk: EventDesk, initial: String, radar: RadarUiState,
+                                    settings: InstrumentSettings, modifier: Modifier) {
+    val send = actions.current ?: return
+    val tab = remember { mutableStateOf(if (initial == "RULES") "WATCHLIST" else initial) }
+    val owner by desk.current.collectAsState()
+    val options by desk.options.collectAsState()
+    val error by desk.fault.collectAsState()
+    val target = remember { radar.selectedAircraft }
+    val key = remember { radar.selectedTrackKey?.recordKey() }
+    val session = remember { desk.current.value?.session }
+    BackHandler { send(Radar.Events(null)) }
+    Column(modifier.background(AtmColors.Background).padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (name in listOf("EVENTS","HISTORY","SPECIAL","WATCHLIST","SOUND")) {
+                TextButton(onClick = { tab.value = name }) {
+                    Text(name,color = if (tab.value == name) AtmColors.Primary else AtmColors.TextSecondary)
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = { send(Radar.Events(null)) }) { Text("CLOSE") }
+        }
+        Text("GLOBAL EMERGENCY · UNAVAILABLE — no approved feed     /     LIVE · memory only     /     SIM + REPLAY · synthetic",
+            color = AtmColors.Caution)
+        if (error.isNotBlank()) Text(error,color = AtmColors.Warning)
+        when (tab.value) {
+            "EVENTS" -> Events(desk,settings,key)
+            "HISTORY" -> if (owner?.persistent == true && session != null && key != null)
+                History(desk,session,key,settings) else Text("Select a SIM or REPLAY aircraft. LIVE storage unavailable.")
+            else -> options?.let { Rules(tab.value,it,target,send) } ?: Text("Reading settings…")
+        }
+    }
+}
+
+@Composable private fun Events(desk: EventDesk, settings: InstrumentSettings, key: String?) {
+    var topic by remember { mutableStateOf<Topic?>(null) }
+    var period by remember { mutableIntStateOf(0) }
+    var selected by remember { mutableStateOf<Record?>(null) }
+    var one by remember { mutableStateOf(false) }
+    var total by remember { mutableIntStateOf(0) }
+    var rows by remember { mutableStateOf(emptyList<Record>()) }
+    LaunchedEffect(topic,period,one) {
+        while (true) {
+            val now = Instant.now()
+            val since = when (period) {
+                1 -> now.truncatedTo(ChronoUnit.DAYS)
+                2 -> now.minus(7,ChronoUnit.DAYS)
+                else -> now.minus(1,ChronoUnit.DAYS)
+            }
+            val saved = desk.rows(since.toEpochMilli(),topic,key.takeIf { one })
+            val active = desk.live.value.filter { (topic == null || it.topic == topic) &&
+                (!one || key == it.track) && it.updated >= since }.map { it.record() }
+            rows = active + saved.second
+            total = active.distinctBy { it.id }.size + saved.first
+            delay(1500)
+        }
+    }
+    Row {
+        for (t in listOf(null) + Topic.entries) TextButton(onClick = { topic = t; selected = null }) {
+            Text(t?.let { "· " + it.name } ?: "ALL",color = if (topic == t) AtmColors.Primary else AtmColors.TextSecondary)
+        }
+        if (key != null) TextButton(onClick = { one = !one; selected = null }) { Text(if (one) "ONE AC" else "ALL AC") }
+        listOf("24 H","TODAY UTC","7 DAYS").forEachIndexed { index, text ->
+            TextButton(onClick = { period = index; selected = null }) {
+                Text(text,color = if (period == index) AtmColors.Primary else AtmColors.TextSecondary)
+            }
+        }
+    }
+    Text("$total episodes · latest 200 stored rows · period by save time · scenario times UTC")
+    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        LazyColumn(Modifier.weight(1f)) {
+            if (rows.isEmpty()) item { Text("No matching events") }
+            items(rows) { r ->
+                Column(Modifier.fillMaxWidth().clickable { selected = r }.padding(9.dp)) {
+                    Text("${r.category}   ${r.reason}   ${r.label}", color = when (r.category) {
+                        "EMERGENCY" -> AtmColors.Warning
+                        "SYSTEM" -> AtmColors.TextSecondary
+                        else -> AtmColors.Caution
+                    })
+                    Text("${r.mode}   ${utc(r.updated)}   ${r.status}")
+                    HorizontalDivider()
+                }
+            }
+        }
+        val pick = selected
+        if (pick != null) {
+            val r = rows.firstOrNull { it.id == pick.id && it.reason == pick.reason } ?: pick
+            Column(Modifier.weight(1f),verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("${r.mode} · ${r.source} · ${r.status}",color = AtmColors.Primary)
+                Text("${r.track}   ${r.label}   ${r.reason}")
+                Text("${utc(r.start)} — ${utc(r.updated)}")
+                Text(eventHeight(r.baro,r.geo,settings.altitudeUnit))
+                if (r.track.isNotEmpty() && r.mode != "LIVE") History(desk,r.session,r.track,settings)
+            }
+        }
+    }
+}
+
+@Composable private fun History(desk: EventDesk, session: String, key: String, settings: InstrumentSettings) {
+    val samples by produceState<List<Sample>>(emptyList(),session,key) {
+        while (true) {
+            value = desk.points(session,key)
+            delay(2500)
+        }
+    }
+    Text("HISTORY · $key · last 500 fixes · UTC · gaps > 10 s",color = AtmColors.Primary)
+    LazyColumn {
+        if (samples.isEmpty()) item { Text("No retained observations") }
+        items(samples.size) { i ->
+            val p = samples[i]
+            if (i > 0 && samples[i-1].time-p.time > 10000) Text("— GAP —",color = AtmColors.Caution)
+            Text("${utc(p.time)}   %.5f, %.5f   ".format(java.util.Locale.ROOT,p.lat,p.lon) +
+                eventHeight(p.baro,p.geo,settings.altitudeUnit))
+        }
+    }
+}
+
+private fun eventHeight(baro: Double?, geo: Double?, unit: AltitudeUnit): String {
+    val m = baro ?: geo ?: return "---"
+    return (if (baro != null) "BARO " else "GEO ") + altitudeValue(m,unit).toInt() + " " + unit.name
+}
+
+@Composable private fun Rules(tab: String, options: EventOptions, target: com.yenot.atm01.core.model.Aircraft?,
+                              send: (Radar) -> Unit) {
+    fun save(value: EventOptions) = send(Radar.EventPreferences(value))
+    if (tab == "SOUND") {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            Text("Save on toggle · system information is silent · LIVE enabled by category")
+            for (topic in Topic.entries.filterNot { it == Topic.SYSTEM }) {
+                TextButton(onClick = { save(options.copy(audible = if (topic in options.audible)
+                    options.audible - topic else options.audible + topic)) }) {
+                    Text("$topic · " + if (topic in options.audible) "ON" else "OFF")
+                }
+            }
+            TextButton(onClick = { save(options.copy(simulatorSound = !options.simulatorSound)) }) {
+                Text("SIM SOUND · " + if (options.simulatorSound) "ON" else "OFF")
+            }
+            TextButton(onClick = { save(options.copy(replaySound = !options.replaySound)) }) {
+                Text("REPLAY SOUND · " + if (options.replaySound) "ON" else "OFF")
+            }
+        }
+        return
+    }
+    val special = tab == "SPECIAL"
+    var edit by remember(tab,options) { mutableStateOf<Rule?>(null) }
+    var field by remember(tab,edit) { mutableStateOf(edit?.field ?: if (special) MatchField.TYPE else MatchField.CALLSIGN) }
+    var name by remember(tab,edit) { mutableStateOf(edit?.name.orEmpty()) }
+    var group by remember(tab,edit) { mutableStateOf(edit?.group ?: Rule.groups.first()) }
+    var reset by remember(tab) { mutableStateOf(false) }
+    var raw by remember(tab,edit,field) {
+        mutableStateOf(edit?.values?.joinToString(",") ?: when (field) {
+            MatchField.ICAO24 -> target?.identity?.icao24.takeUnless { target?.nonIcao == true }
+            MatchField.REGISTRATION -> target?.identity?.registration
+            MatchField.TYPE -> target?.identity?.aircraftType
+            MatchField.CALLSIGN -> target?.flight?.callsign
+        }.orEmpty())
+    }
+    val codes = raw.split(",").map { it.trim().uppercase() }
+    val rule = Rule(field,codes.toSet(),name.trim().ifBlank { codes.first() },
+        group.takeIf { special },edit?.enabled ?: true)
+    val next = options.copy(rules = (options.rules - listOfNotNull(edit).toSet()) + rule)
+    val valid = codes.size == rule.values.size && (special || codes.size == 1) && next.valid()
+    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(if (edit == null) "ADD $tab" else "EDIT $tab", color = AtmColors.Primary)
+            if (special) {
+                Text("Factory matches literal family names only. Variant codes unverified.")
+                OutlinedButton(onClick = { group = Rule.groups[(Rule.groups.indexOf(group)+1)%Rule.groups.size] }) {
+                    Text("Category · $group")
+                }
+            } else Row {
+                for (f in MatchField.entries) TextButton(onClick = { field = f }) {
+                    Text(f.name,color = if (f == field) AtmColors.Primary else AtmColors.TextSecondary)
+                }
+            }
+            OutlinedTextField(raw,{ raw = it.take(128) },label = { Text(if (special) "Exact types, comma separated" else "Exact ${field.name}") },singleLine = true)
+            OutlinedTextField(name,{ name = it.take(48) },label = { Text("Display name") },singleLine = true)
+            if (!valid) Text("Enter a valid unique value",color = AtmColors.Caution)
+            Row {
+                Button(enabled = valid,onClick = { save(next) }) { Text("SAVE RULE") }
+                if (edit != null) TextButton(onClick = { edit = null }) { Text("CANCEL") }
+            }
+            if (special) OutlinedButton(onClick = { reset = true }) { Text("RESTORE FACTORY LIST") }
+        }
+        LazyColumn(Modifier.weight(1f)) {
+            items(options.rules.filter { it.topic.name == tab }) { r ->
+                Text("${r.name} · ${r.group ?: r.field.name} · ${r.values.joinToString()}")
+                Row {
+                    TextButton(onClick = { edit = r }) { Text("EDIT") }
+                    TextButton(onClick = { save(options.copy(rules = options.rules.map {
+                        if (r == it) r.copy(enabled = !r.enabled) else it
+                    })) }) { Text(if (r.enabled) "DISABLE" else "ENABLE") }
+                    TextButton(onClick = { save(options.copy(rules = options.rules - r)) }) { Text("DELETE") }
+                }
+                HorizontalDivider()
+            }
+        }
+    }
+    if (reset) AlertDialog(onDismissRequest = { reset = false },
+        title = { Text("Replace SPECIAL list?") },
+        text = { Text("Watchlist and recorded events are kept.") },
+        confirmButton = { TextButton(onClick = {
+            save(options.copy(rules = options.rules.filter { it.topic == Topic.WATCHLIST } + EventOptions.factory))
+            reset = false
+        }) { Text("RESTORE") } },
+        dismissButton = { TextButton(onClick = { reset = false }) { Text("CANCEL") } })
+}
