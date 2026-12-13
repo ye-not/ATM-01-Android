@@ -14,6 +14,12 @@ import com.yenot.atm01.core.domain.control.ControlCommand
 import com.yenot.atm01.core.domain.control.DefaultCommandDispatcher
 import com.yenot.atm01.core.domain.control.RadarRanges
 import com.yenot.atm01.core.domain.radar.UUEE_REFERENCE
+import com.yenot.atm01.data.*
+import com.yenot.atm01.core.domain.control.ControlCommand.Radar.Place
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import com.yenot.atm01.core.domain.radar.transform
 import com.yenot.atm01.core.domain.radar.sampleRadarMotion
 import com.yenot.atm01.core.domain.tracking.TrackKey
@@ -49,6 +55,8 @@ class MainScreenViewModel internal constructor(
     val motionTime: (() -> TrackingPredictionTime)? = null,
     liveEntry: LiveEntry? = null,
     internal val providers: LiveProviders? = null,
+    private val book: PlaceBook? = null,
+    private val locator: LocationInput? = null,
     readRecording: (suspend (BuiltInRecording) -> ReplayRecording)? = null
 ) : ViewModel() {
 
@@ -57,6 +65,7 @@ class MainScreenViewModel internal constructor(
     private val mutableState = MutableStateFlow(initialState)
     val state: StateFlow<MainScreenState> = mutableState.asStateFlow()
 
+    private val confirmedCacheSize = kotlinx.coroutines.CompletableDeferred<Int>()
     private val mutableSettings = MutableStateFlow(if (settingsRepository == null) InstrumentSettings() else null)
     val settings: StateFlow<InstrumentSettings?> = mutableSettings.asStateFlow()
 
@@ -97,7 +106,103 @@ class MainScreenViewModel internal constructor(
     private var startupRangeResolved = false
     private var zoomChangedBeforeStartupRange = false
 
+    private val bookMutex = Mutex()
+    private var locationJob: Job? = null
+    private var stopped = false
+    private var expiryJob: Job? = null
+
+    private fun scheduleExpiry(home: Home?) {
+        expiryJob?.cancel()
+        if (home?.kind != HomeKind.CURRENT || locator == null) return
+        expiryJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(locator.now().remaining(home))
+            bookMutex.withLock {
+                val radar = state.value.radar
+                val places = radar.places ?: return@withLock
+                if (places.home == home) {
+                    expiryJob = null
+                    publishPlaces(places.copy(home = home.copy(kind = HomeKind.LAST)), radar.homeStatus)
+                }
+            }
+        }
+    }
+
+    internal fun stopLocation() {
+        stopped = true
+        locationJob?.cancel()
+        if (state.value.radar.homeStatus == "LOCATING…") viewModelScope.launch {
+            bookMutex.withLock {
+                if (state.value.radar.homeStatus == "LOCATING…") publishPlaces(state.value.radar.places,"CANCELLED")
+            }
+        }
+    }
+
+    internal fun foreground() {
+        stopped = false
+        // Coroutine delays can be suspended during deep sleep.
+        scheduleExpiry(state.value.radar.places?.home)
+    }
+
+    private suspend fun publishPlaces(value: SavedPlaces?, message: String) = radarStateMutex.withLock {
+        val current = mutableState.value
+        val radar = current.radar
+        mutableState.value = current.copy(radar = radar.copy(places = value, homeStatus = message,
+            navigation = radar.navigation.copy(home = value?.home?.point)))
+        if (radar.places?.home != value?.home) scheduleExpiry(value?.home)
+    }
+
+    private fun locateOnce() {
+        if (stopped) return
+        val source = locator ?: return
+        locationJob?.cancel()
+        locationJob = viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { source.locate() }
+            bookMutex.withLock {
+                val current = state.value.radar.places ?: return@withLock
+                if (!current.auto || stopped) return@withLock
+                val chosen = source.now().choose(current.home, result.home)
+                if (chosen === current.home) {
+                    publishPlaces(current, if (result.home == null) result.status else "PREVIOUS HOME RETAINED")
+                    return@withLock
+                }
+                val next = current.copy(home = chosen)
+                try {
+                    withContext(Dispatchers.IO) { book?.save(next) }
+                    publishPlaces(next,result.status)
+                } catch (_: IOException) { publishPlaces(current,"HOME NOT SAVED") }
+            }
+        }
+    }
+
+    private suspend fun editPlaces(command: Place): CommandResult = bookMutex.withLock {
+        val store = book ?: return@withLock CommandResult.Unsupported
+        val old = state.value.radar.places ?: return@withLock CommandResult.Rejected("Places unavailable")
+        if (command == Place.Locate && locator == null) return@withLock CommandResult.Rejected("Location unavailable")
+        if ((command is Place.Add && command.name.isBlank()) || (command is Place.Rename && command.name.isBlank()))
+            return@withLock CommandResult.Rejected("Name required")
+        val next = if (command == Place.Locate) old.copy(auto=true) else old.change(command)
+        try {
+            withContext(Dispatchers.IO) { store.save(next) }
+            if (command is Place.ManualHome) locationJob?.cancel()
+            publishPlaces(next,when(command) {
+                Place.Locate -> "LOCATING…"
+                is Place.ManualHome -> "MANUAL"
+                else -> state.value.radar.homeStatus
+            })
+            if (command == Place.Locate) locateOnce()
+            CommandResult.Executed
+        } catch (_: IOException) { CommandResult.Rejected("Could not save places") }
+    }
+
     init {
+        if (book != null) viewModelScope.launch {
+            try {
+                val saved = withContext(Dispatchers.IO) { book.load() }
+                publishPlaces(saved, "")
+                if (saved.auto && !stopped) locateOnce()
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { publishPlaces(null,"PLACES UNAVAILABLE") }
+        }
         if (providers != null) viewModelScope.launch {
             providers.load()
             while (true) {
@@ -114,7 +219,10 @@ class MainScreenViewModel internal constructor(
             viewModelScope.launch {
                 settingsRepository.snapshots.collect { snapshot ->
                     val saved = snapshot.settings
-                    if (snapshot.available) applyRadarSettings(saved)
+                    if (snapshot.available) {
+                        confirmedCacheSize.complete(saved.cacheMiB)
+                        applyRadarSettings(saved)
+                    }
                     mutableSettings.value = saved
                     mutableSettingsAvailable.value = snapshot.available
                     mutableSettingsHealth.value = mutableSettingsHealth.value.afterRead(snapshot.available)
@@ -194,7 +302,8 @@ class MainScreenViewModel internal constructor(
             RadarRanges.closestMeters(radar.rangeMeters, settings.distanceUnit)
         }
         startupRangeResolved = true
-        val reference = settings.observationCenter?.coordinates ?: UUEE_REFERENCE
+        val reference = settings.observationCenter?.coordinates ?: if (book != null)
+            com.yenot.atm01.core.model.GeoPoint(55.591499,37.261501) else UUEE_REFERENCE
         val navigation = radar.navigation.let {
             if (reference == it.reference) it else it.copy(reference = reference, center = if (radar.followEnabled) it.center else reference)
         }
@@ -202,6 +311,8 @@ class MainScreenViewModel internal constructor(
             rangeMeters = range,
             distanceUnit = settings.distanceUnit,
             navigation = navigation,
+            needsReference = book != null && settings.observationCenter == null,
+            mapProfile = settings.mapProfile,
             preferences = settings.radar
         ))
     }
@@ -222,11 +333,33 @@ class MainScreenViewModel internal constructor(
         if (!current.saving) mutableEditor.value = current.copy(draft = transform(draft), saveError = null)
     }
 
+    internal var clearTiles: (() -> Unit)? = null
+    internal var resizeTiles: ((Int) -> Unit)? = null
+    private val cacheMutex = Mutex()
+    private var resizePending = false
+
+    private var startupResizeDone = false
+
+    internal suspend fun applyStartupCacheSize() {
+        applyCacheSize(confirmedCacheSize.await(), startup = true)
+    }
+
+    private suspend fun applyCacheSize(mib: Int, startup: Boolean = false) = cacheMutex.withLock {
+        // APPLY supersedes startup even if its own resize still needs a retry.
+        if (startup && startupResizeDone) return@withLock
+        if (!startup) startupResizeDone = true
+        resizePending = true
+        withContext(Dispatchers.IO) { (resizeTiles ?: throw IOException())(mib) }
+        resizePending = false
+        startupResizeDone = true
+    }
+
     internal fun applySettings(providerEdit: ProviderEdit? = null) {
         val repository = settingsRepository ?: return
         val current = mutableEditor.value ?: return
         val original = current.original ?: return
-        val updated = current.draft?.validatedSettings() ?: return
+        val draft = current.draft ?: return
+        val updated = draft.validatedSettings() ?: return
         if (current.saving || !mutableSettingsAvailable.value) return
 
         mutableEditor.value = current.copy(saving = true, saveError = null)
@@ -246,6 +379,35 @@ class MainScreenViewModel internal constructor(
                 repository.update { stored ->
                     if (stored != original) throw SettingsChangedException()
                     updated
+                }
+                var pending = draft
+                fun partial(reason: String) {
+                    mutableEditor.value = current.copy(original = updated, draft = pending,
+                        saveError = prefix + "General settings saved. $reason Retry or cancel.")
+                }
+                if (resizePending || updated.cacheMiB != original.cacheMiB) {
+                    try { applyCacheSize(updated.cacheMiB) }
+                    catch (_: IOException) {
+                        partial("Cache size unconfirmed. Clear and HOME skipped.")
+                        return@launch
+                    }
+                }
+                if (draft.clearCache) {
+                    try { withContext(Dispatchers.IO) { (clearTiles ?: throw IOException())() } }
+                    catch (_: IOException) {
+                        partial("Cache clear unconfirmed. HOME skipped.")
+                        return@launch
+                    }
+                    pending = draft.copy(clearCache = false)
+                }
+                val homeCommand = when (draft.homeAuto) {
+                    true -> Place.Locate
+                    false -> Place.ManualHome(requireNotNull(draft.manualHome))
+                    null -> null
+                }
+                if (homeCommand != null && editPlaces(homeCommand) != CommandResult.Executed) {
+                    partial("HOME not saved.")
+                    return@launch
                 }
                 mutableEditor.value = null
             } catch (_: IOException) {
@@ -288,6 +450,18 @@ class MainScreenViewModel internal constructor(
                 copy(alertRadius = radii[(alertRadius.ordinal + 1) % radii.size])
             }
 
+            ControlCommand.Radar.CycleMap -> {
+                val store = settingsRepository
+                if (store == null) executeTransientCommand(command)
+                else if (!mutableSettingsAvailable.value) CommandResult.Rejected("Settings unavailable")
+                else try {
+                    store.update { it.copy(mapProfile = it.mapProfile.next()) }
+                    CommandResult.Executed
+                } catch (_: IOException) { CommandResult.Rejected("Map profile not saved") }
+            }
+            is Place.Add, is Place.Delete, is Place.Move, is Place.Rename,
+            is Place.ManualHome, Place.Locate -> editPlaces(command as Place)
+            is ControlCommand.Radar.Place.Reference -> saveReference(command.point)
             else -> executeTransientCommand(command)
         }
 
@@ -311,6 +485,10 @@ class MainScreenViewModel internal constructor(
                     radar.copy(rangeMeters = range, navigation = navigation, followEnabled = false)
                 }
 
+                is ControlCommand.Radar.Place.Open -> radar.copy(openSite = command.id)
+                is ControlCommand.Radar.Place.Center -> radar.copy(openSite = null, followEnabled = false,
+                    navigation = radar.navigation.copy(center = command.point))
+                ControlCommand.Radar.CycleMap -> radar.copy(mapProfile = radar.mapProfile.next())
                 ControlCommand.Radar.Recenter -> radar.recenter()
 
                 ControlCommand.Radar.ToggleFollow -> when {
@@ -322,7 +500,7 @@ class MainScreenViewModel internal constructor(
                 is ControlCommand.Radar.SelectTrack -> {
                     if (command.key !in radar.airspace.targets)
                         return@withLock CommandResult.Rejected("Aircraft no longer available")
-                    radar.select(command.key)
+                    radar.select(command.key).copy(openSite = null)
                 }
 
                 is ControlCommand.Radar.SelectAircraft -> {
@@ -330,7 +508,7 @@ class MainScreenViewModel internal constructor(
                         val observation = target.latestObservation
                         observation.identity.id == command.aircraftId || key.value == command.aircraftId
                     } ?: return@withLock CommandResult.Rejected("Aircraft identifier is missing or ambiguous")
-                    radar.select(track.key)
+                    radar.select(track.key).copy(openSite = null)
                 }
 
                 ControlCommand.Radar.ClearSelection -> radar.copy(selectedTrackKey = null, followEnabled = false, lastLostAircraft = null)
@@ -338,6 +516,23 @@ class MainScreenViewModel internal constructor(
             }
 
             applyCommandState(current, updatedRadar)
+        }
+    }
+
+    private suspend fun saveReference(point: com.yenot.atm01.core.model.GeoPoint): CommandResult {
+        val store = settingsRepository ?: return CommandResult.Unsupported
+        if (!mutableSettingsAvailable.value) return CommandResult.Rejected("Settings unavailable")
+        return try {
+            store.update { it.copy(observationCenter = com.yenot.atm01.core.domain.settings.ObservationCenter(
+                point.latitudeDegrees, point.longitudeDegrees)) }
+            radarStateMutex.withLock {
+                val current = mutableState.value
+                val radar = current.radar
+                applyCommandState(current, radar.copy(openSite = null, navigation = radar.navigation.copy(
+                    reference = point, center = if (radar.followEnabled) radar.navigation.center else point)))
+            }
+        } catch (_: IOException) {
+            CommandResult.Rejected("Could not save reference")
         }
     }
 

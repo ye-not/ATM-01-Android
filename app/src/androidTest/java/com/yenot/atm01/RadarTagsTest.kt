@@ -62,6 +62,8 @@ class RadarTagsTest {
 
     private fun launch(scenario: String): ActivityScenario<RadarTestActivity> {
         val ctx = InstrumentationRegistry.getInstrumentation().targetContext
-        return ActivityScenario.launch(Intent(ctx, RadarTestActivity::class.java).putExtra("scenario", scenario))
+        return ActivityScenario.launch(Intent(ctx, RadarTestActivity::class.java)
+            .putExtra("scenario", scenario)
+            .putExtra("tagMode", "BASIC"))
     }
 }

@@ -50,7 +50,9 @@ internal fun DiagnosticsScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     sourceControls: SourceControlsState? = null,
-    onSourceAction: (SourceAction) -> Unit = {}
+    onSourceAction: (SourceAction) -> Unit = {},
+    radar: com.yenot.atm01.ui.main.RadarUiState? = null,
+    readTiles: () -> com.yenot.atm01.core.domain.maps.TileStatus? = { null }
 ) {
     BackHandler(onBack = onBack)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -63,7 +65,44 @@ internal fun DiagnosticsScreen(
         }
     }
 
-    val groups = listOf(
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val storage by produceState<List<String>?>(null, radar != null) {
+        if (radar != null) value = withContext(Dispatchers.IO) {
+            val maps = com.yenot.atm01.data.maps.Vnukovo
+            listOf(
+                runCatching { "${maps.count(context)} tiles" }.getOrDefault("UNAVAILABLE"),
+                runCatching { "${maps.cache(context).usage()} bytes" }.getOrDefault("UNAVAILABLE"),
+                runCatching {
+                    val counts = com.yenot.atm01.data.AirCatalog(context).counts()
+                    "${counts[0]} sites · ${counts[1]} aids"
+                }.getOrDefault("UNAVAILABLE")
+            )
+        }
+    }
+    val tileStatus = readTiles()
+    val localGroups = if (radar == null) emptyList() else {
+        val off = radar.mapProfile.name == "OFF"
+        val home = radar.places?.home
+        val age = home?.measuredAt?.let { ((System.currentTimeMillis() - it)/1000).takeIf { age -> age >= 0 } }
+        listOf(
+            "MAPS" to listOf(
+                "Profile / source" to "${radar.mapProfile} · Protomaps VKO",
+                "Local package" to (storage?.get(0) ?: "CHECKING"),
+                "Last frame / tiles / errors" to if (off) "OFF · 0 · 0" else
+                    (tileStatus?.let { "${it.state} · ${it.used} · ${it.errors}" } ?: UNKNOWN)
+            ),
+            "OFFLINE DATA" to listOf(
+                "Map cache" to (storage?.get(1) ?: "CHECKING"),
+                "OurAirports" to (storage?.get(2) ?: "CHECKING")
+            ),
+            "LOCATION" to listOf(
+                "HOME" to (home?.kind?.name ?: UNKNOWN),
+                "Provider" to (radar.homeStatus.ifBlank { if (radar.places?.auto == true) "AUTO" else "IDLE" }),
+                "Fix age" to (age?.let { "$it s" } ?: "—")
+            )
+        )
+    }
+    val groups = localGroups + listOf(
         "APPLICATION" to listOf(
             "Version" to (versionName ?: UNKNOWN),
             "Version code" to versionCode.toString(),

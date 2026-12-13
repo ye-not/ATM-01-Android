@@ -1,6 +1,9 @@
 package com.yenot.atm01
 
 import androidx.lifecycle.viewModelScope
+import androidx.datastore.preferences.preferencesDataStore
+import com.yenot.atm01.data.PlaceBook
+import com.yenot.atm01.data.LocationInput
 import com.yenot.atm01.core.domain.control.ControlCommand.DataTagMode
 import com.yenot.atm01.core.domain.control.RadarRanges
 import com.yenot.atm01.core.domain.datasource.AircraftDataSource
@@ -17,6 +20,11 @@ import com.yenot.atm01.core.domain.radar.AircraftSymbol
 import com.yenot.atm01.core.domain.radar.RadarVectorMode
 import com.yenot.atm01.core.domain.radar.RadarTrailMode
 import com.yenot.atm01.core.domain.radar.UUEE_REFERENCE
+import com.yenot.atm01.core.domain.maps.MapTiles
+import com.yenot.atm01.core.domain.maps.TileResponse
+import com.yenot.atm01.core.domain.maps.TileSource
+import com.yenot.atm01.data.maps.MapTileCache
+import java.io.IOException
 import com.yenot.atm01.core.domain.replay.ReplayAircraftSource
 import com.yenot.atm01.core.domain.replay.ReplayRecording
 import com.yenot.atm01.core.domain.simulator.SimulatorConfig
@@ -27,7 +35,8 @@ import com.yenot.atm01.core.domain.tracking.TrackingClock
 import com.yenot.atm01.core.domain.tracking.TrackingPolicy
 import com.yenot.atm01.core.domain.tracking.TrackingTime
 import com.yenot.atm01.core.domain.settings.InstrumentSettings
-import com.yenot.atm01.core.domain.settings.RadarPreferences
+import com.yenot.atm01.core.domain.settings.DistanceUnit
+import com.yenot.atm01.core.domain.settings.ObservationCenter
 import com.yenot.atm01.core.domain.settings.SettingsRepository
 import com.yenot.atm01.core.domain.settings.SettingsSnapshot
 import com.yenot.atm01.core.model.Aircraft
@@ -35,6 +44,7 @@ import com.yenot.atm01.core.model.AircraftFlight
 import com.yenot.atm01.core.model.AircraftIdentity
 import com.yenot.atm01.core.model.AircraftMotion
 import com.yenot.atm01.core.model.AircraftPosition
+import com.yenot.atm01.core.model.GeoPoint
 import com.yenot.atm01.data.settings.DataStoreSettingsRepository
 import com.yenot.atm01.ui.main.MainScreenState
 import com.yenot.atm01.ui.main.MainScreenViewModel
@@ -53,12 +63,50 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.launch
 
+private val android.content.Context.nightSettings by preferencesDataStore("night_test_settings")
+
+class RadarDefaultsActivity : MainActivity() {
+    override val instrumentRepository: SettingsRepository by lazy {
+        ScenarioSettings(DataStoreSettingsRepository(applicationContext)) { InstrumentSettings() }
+    }
+}
+
 /** Explicit ADB entry point in debug builds. No launcher entry or live source. */
 class RadarTestActivity : MainActivity() {
     private val scenario by lazy { intent.getStringExtra("scenario") ?: "categories" }
     override val testData = true
+    private val demo = TileSource { tile ->
+        if (tile.zoom == 8 && tile.y == 79 && tile.x in 154..155)
+            TileResponse(assets.open("test-maps/8-${tile.x}-79.mvt").use { it.readBytes() }, Duration.ofDays(30))
+        else null
+    }
+
+    override val mapTiles: MapTiles? by lazy {
+        if (scenario == "vko" || scenario == "night") return@lazy com.yenot.atm01.data.maps.Vnukovo.tiles(applicationContext)
+        if (scenario != "map") return@lazy null
+        val fault = intent.getStringExtra("mapFault")
+        val simulated = TileSource { tile ->
+            if (fault == "all" || (fault == "partial" && tile.x == 155)) throw IOException("Test tile unavailable")
+            demo.fetch(tile)
+        }
+        MapTiles("fixture", "mvt2-v1", simulated,
+            cache = if (fault == null) demoCache(applicationContext) else null, zooms = 8..8)
+    }
 
     override fun createMainScreenModel(): MainScreenViewModel {
+        if (scenario == "night") {
+            val app = applicationContext
+            return MainScreenViewModel(MainScreenState(), DataStoreSettingsRepository(app.nightSettings),
+                book = PlaceBook.at(noBackupFilesDir.resolve("night_test.preferences_pb")),
+                locator = object : LocationInput {
+                    override fun problem(): String? = null
+                    override fun last(): com.yenot.atm01.data.Home? = null
+                    override suspend fun single() = com.yenot.atm01.data.Home(GeoPoint(55.636,37.324), com.yenot.atm01.data.HomeKind.CURRENT, System.currentTimeMillis())
+                },
+                readRecording = { entry -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    app.assets.open(entry.asset).bufferedReader().use(ReplayRecording::read)
+                } })
+        }
         if (scenario == "replay") {
             val recording = assets.open("synthetic-demo.replay.tsv").bufferedReader(Charsets.UTF_8)
                 .use(ReplayRecording::read)
@@ -91,7 +139,14 @@ class RadarTestActivity : MainActivity() {
             MainScreenState(system = SystemUiState(sourceName = source.info.displayName)),
             scenarioSettings(),
             tracker.snapshots,
-            (tracker::motionTime).takeIf { moving }
+            (tracker::motionTime).takeIf { moving },
+            book = if (scenario in setOf("vko","map")) com.yenot.atm01.data.PlaceBook.at(
+                noBackupFilesDir.resolve("test-places.preferences_pb")) else null,
+            locator = if (scenario == "vko") object : com.yenot.atm01.data.LocationInput {
+                override fun problem(): String? = null
+                override fun last(): com.yenot.atm01.data.Home? = null
+                override suspend fun single() = com.yenot.atm01.data.Home(GeoPoint(55.636,37.324), com.yenot.atm01.data.HomeKind.CURRENT, System.currentTimeMillis())
+            } else null
         )
         val ticks = flow {
             while (moving) {
@@ -110,9 +165,23 @@ class RadarTestActivity : MainActivity() {
         val tags = DataTagMode.entries.firstOrNull { it.name == intent.getStringExtra("tagMode") }
         val vectors = RadarVectorMode.entries.firstOrNull { it.name == intent.getStringExtra("vectorMode") }
         val trails = RadarTrailMode.entries.firstOrNull { it.name == intent.getStringExtra("trailMode") }
-        if (tags == null && vectors == null && trails == null) return stored
+        val mapScenario = scenario == "map" || scenario == "vko"
+        if (tags == null && vectors == null && trails == null && !mapScenario) return stored
         return ScenarioSettings(stored) {
-            copy(dataTagMode = tags ?: dataTagMode, vectorMode = vectors ?: vectorMode, trailMode = trails ?: trailMode)
+            val base = if (mapScenario) InstrumentSettings() else this
+            val updated = base.copy(radar = base.radar.copy(
+                dataTagMode = tags ?: base.radar.dataTagMode,
+                vectorMode = vectors ?: base.radar.vectorMode,
+                trailMode = trails ?: base.radar.trailMode
+            ))
+            if (mapScenario) updated.copy(
+                mapProfile = com.yenot.atm01.core.domain.maps.MapProfile.OFF,
+                distanceUnit = DistanceUnit.NM,
+                observationCenter = if (scenario == "vko") ObservationCenter(55.591499, 37.261501) else ObservationCenter(UUEE_REFERENCE.latitudeDegrees, UUEE_REFERENCE.longitudeDegrees),
+                initialRangeMeters = RadarRanges.closestMeters(
+                    intent.getIntExtra("rangeNm", 40).coerceIn(1, 320) * 1852.0, DistanceUnit.NM
+                )
+            ) else updated
         }
     }
 }
@@ -120,12 +189,12 @@ class RadarTestActivity : MainActivity() {
 /** Intent overrides belong to the fixture and must not overwrite saved instrument settings. */
 private class ScenarioSettings(
     stored: SettingsRepository,
-    overrideModes: RadarPreferences.() -> RadarPreferences
+    overrideSettings: InstrumentSettings.() -> InstrumentSettings
 ) : SettingsRepository {
     private val session = MutableStateFlow<SettingsSnapshot?>(null)
     private val mutex = Mutex()
     override val snapshots = combine(stored.snapshots, session) { saved, local ->
-        local ?: saved.copy(settings = saved.settings.copy(radar = saved.settings.radar.overrideModes()))
+        local ?: saved.copy(settings = saved.settings.overrideSettings())
     }
 
     override suspend fun update(transform: (InstrumentSettings) -> InstrumentSettings) {
@@ -138,9 +207,24 @@ private class ScenarioSettings(
 
 }
 
+private var fixtureCache: MapTileCache? = null
+
+@Synchronized
+private fun demoCache(context: android.content.Context): MapTileCache =
+    fixtureCache ?: MapTileCache(context.noBackupFilesDir.resolve("fixture-map.db")).also { fixtureCache = it }
+
 private const val TEST_SOURCE = "synthetic-radar-test"
 private val start = Instant.parse("2026-01-01T00:00:00Z")
 private fun seconds(time: Long) = Duration.ofSeconds(time)
+
+// Independent aircraft positions matching the four synthetic fixes of 8/154/79.
+// OFF and failed tile reads must never require map data to generate traffic.
+private val mapScenarioPositions = listOf(
+    GeoPoint(55.981866142793486, 37.377891540527344),
+    GeoPoint(55.943432315934444, 37.489471435546875),
+    GeoPoint(56.022180593466864, 37.59590148925781),
+    GeoPoint(55.91650592188955, 37.901458740234375)
+)
 
 internal class SyntheticRadarSource(private val scenario: String) : AircraftDataSource {
     override val info = DataSourceInfo(TEST_SOURCE, "TEST DATA", DataSourceType.SIMULATOR, false)
@@ -155,6 +239,22 @@ internal class SyntheticRadarSource(private val scenario: String) : AircraftData
     private val projection = AzimuthalEquidistantProjection(UUEE_REFERENCE)
 
     override fun observeAircraft(query: AircraftQuery) = flow {
+        if (scenario == "map") {
+            val fixes = mapScenarioPositions
+            for (time in 0L..30L step 15L) {
+                elapsed = time
+                val records = fixes.mapIndexed { index, fix ->
+                    val aircraft = aircraft(index, AircraftSymbol.AIRPLANE, 0.0, 0.0, time)
+                    val point = if (time == 30L) fix else
+                        SphericalGeodesy.direct(fix, 250.0 + index * 10, (30L - time) * 85.0).destination
+                    aircraft.copy(position = aircraft.position?.copy(
+                        latitude = point.latitudeDegrees, longitude = point.longitudeDegrees
+                    ))
+                }
+                emit(DataSourceEvent.Snapshot(snapshot(query, records)))
+            }
+            return@flow
+        }
         if (scenario == "trails" || scenario.startsWith("trails-")) {
             val count = scenario.removePrefix("trails-").removeSuffix("-stress").toIntOrNull()
             val interval = if (scenario.endsWith("-stress")) 1L else 5L

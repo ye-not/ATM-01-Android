@@ -1,0 +1,247 @@
+package com.yenot.atm01
+
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.core.app.ActivityScenario
+import androidx.test.platform.app.InstrumentationRegistry
+import com.yenot.atm01.core.domain.maps.MapProfile
+import com.yenot.atm01.core.domain.radar.RadarGeometry
+import com.yenot.atm01.ui.main.MainScreenViewModel
+import java.io.File
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+
+class RadarLocalMapTest {
+    @get:Rule val compose = createEmptyComposeRule()
+
+    @Test
+    fun mapFollowsRadarAndCanBeHiddenWithTheAircraftStillSelected() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val intent = Intent(context, RadarTestActivity::class.java)
+            .putExtra("scenario", "map")
+            .putExtra("rangeNm", 40)
+            .putExtra("tagMode", "BASIC")
+            .putExtra("vectorMode", "MINUTE_1")
+            .putExtra("trailMode", "MINUTES_5")
+
+        ActivityScenario.launch<RadarTestActivity>(intent).use { activity ->
+            lateinit var model: MainScreenViewModel
+            activity.onActivity { model = ViewModelProvider(it)[MainScreenViewModel::class.java] }
+            fun radar() = model.state.value.radar
+            waitForLayer("aircraftTrails")
+            waitForLayer("aircraftVectors")
+            val surface = compose.onNodeWithTag("radarViewport")
+            val size = surface.fetchSemanticsNode().size
+            fun projection() = RadarGeometry(radar().navigation.center, size.width.toDouble(),
+                size.height.toDouble(), radar().rangeMeters)
+            fun cycle(profile: MapProfile) {
+                compose.onNodeWithContentDescription("Cycle map profile").performClick()
+                compose.waitUntil(5000) { radar().mapProfile == profile }
+            }
+            fun frame(name: String) {
+                val visible = radar().mapProfile != MapProfile.OFF
+                if (visible) waitForLayer("radarMapLayer")
+                waitForLayer("aircraftSymbols")
+                waitForLayer("aircraftTags")
+                val bounds = surface.fetchSemanticsNode().boundsInWindow
+                val geometry = projection()
+                val anchors = radar().airspace.targets.values.mapNotNull { track ->
+                    val point = geometry.toScreen(track.positionObservation!!.position!!.coordinates)!!
+                    if (point !in geometry.viewport) null
+                    else bounds.topLeft + Offset(point.xPixels.toFloat(), point.yPixels.toFloat())
+                }
+                capture(name, bounds, anchors, radar().mapProfile)
+            }
+            assertEquals(MapProfile.OFF, radar().mapProfile)
+            compose.onNodeWithTag("radarMapLayer").assertDoesNotExist()
+            cycle(MapProfile.ATC)
+            frame("maps-overview")
+            cycle(MapProfile.GEO)
+            frame("maps-40nm")
+            val first = radar().airspace.targets.values.first { it.latestObservation.identity.id == "test-0" }
+            val position = first.positionObservation!!.position!!.coordinates
+            val screen = projection().toScreen(position)!!
+            surface.performTouchInput { click(Offset(screen.xPixels.toFloat(), screen.yPixels.toFloat())) }
+            compose.waitUntil(10_000) { radar().followEnabled && radar().navigation.center == position }
+            waitForLayer("radarMapLayer")
+            waitForLayer("selectedAircraft")
+            val selected = radar().selectedTrackKey
+            assertNotNull(selected)
+
+            val zoomIn = compose.onNodeWithContentDescription("Zoom radar in")
+            val zoomOut = compose.onNodeWithContentDescription("Zoom radar out")
+            // Issue successive zoom steps without waiting for intermediate map projections.
+            zoomIn.performTouchInput { click(); click() }
+            compose.waitUntil(10_000) { radar().rangeMeters == 18_520.0 }
+            zoomOut.performClick()
+            compose.waitUntil(10_000) { radar().rangeMeters == 37_040.0 }
+            assertTrue(radar().followEnabled)
+            assertEquals(position, radar().navigation.center)
+            frame("maps-geo")
+            cycle(MapProfile.NAV)
+            frame("maps-nav")
+            cycle(MapProfile.OFF)
+            frame("maps-off")
+            cycle(MapProfile.ATC)
+            frame("maps-atc")
+            cycle(MapProfile.GEO)
+            assertEquals(position, radar().navigation.center)
+            assertEquals(37_040.0, radar().rangeMeters, 0.0)
+            assertTrue(radar().followEnabled)
+            assertEquals(selected, radar().selectedTrackKey)
+            val reference = radar().navigation.reference
+            val drag = Offset(110f, -55f)
+            surface.performTouchInput { swipe(center, center + drag) }
+            compose.waitUntil(10_000) { !radar().followEnabled && radar().navigation.center != position }
+            val moved = projection().toScreen(position)!!
+            assertEquals(size.width / 2.0 + drag.x, moved.xPixels, 2.0)
+            assertEquals(size.height / 2.0 + drag.y, moved.yPixels, 2.0)
+            assertEquals(reference, radar().navigation.reference)
+            assertEquals(selected, radar().selectedTrackKey)
+            frame("maps-pan")
+
+            compose.onNodeWithContentDescription("Enable FOLLOW").performClick()
+            compose.waitUntil(10_000) { radar().followEnabled && radar().navigation.center == position }
+            zoomIn.performClick()
+            compose.waitUntil(10_000) { radar().rangeMeters == 18_520.0 }
+            assertTrue(radar().followEnabled)
+            assertEquals(selected, radar().selectedTrackKey)
+            frame("maps-10nm-follow")
+
+            cycle(MapProfile.NAV)
+            cycle(MapProfile.OFF)
+            compose.onNodeWithTag("radarMapLayer").assertDoesNotExist()
+            compose.onNodeWithTag("selectedAircraft").assertExists()
+            assertTrue(radar().followEnabled)
+            assertEquals(selected, radar().selectedTrackKey)
+            zoomOut.performClick()
+            compose.waitUntil(10_000) { radar().rangeMeters == 37_040.0 }
+            frame("maps-hidden")
+            assertTrue(radar().followEnabled)
+            assertEquals(selected, radar().selectedTrackKey)
+            cycle(MapProfile.ATC)
+            cycle(MapProfile.GEO)
+            frame("maps-restored")
+
+            compose.onNodeWithContentDescription("Recenter radar").performClick()
+            compose.waitUntil(10_000) { !radar().followEnabled && radar().navigation.center == radar().navigation.reference }
+            assertEquals(selected, radar().selectedTrackKey)
+            compose.onNodeWithContentDescription("Zoom radar in").performClick()
+            compose.waitUntil(10_000) { radar().rangeMeters == 18_520.0 }
+            frame("maps-10nm-recenter")
+        }
+    }
+
+    @Test
+    fun failedOrPartialMapLeavesAircraftAndZoomAvailable() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        for (fault in listOf("partial", "all")) {
+            val intent = Intent(ctx, RadarTestActivity::class.java)
+                .putExtra("scenario", "map").putExtra("mapFault", fault)
+            ActivityScenario.launch<RadarTestActivity>(intent).use { activity ->
+                lateinit var model: MainScreenViewModel
+                activity.onActivity { model = ViewModelProvider(it)[MainScreenViewModel::class.java] }
+                waitForLayer("aircraftSymbols")
+                compose.onNodeWithContentDescription("Cycle map profile").performClick()
+                if (fault == "partial") waitForLayer("radarMapLayer")
+                compose.onNodeWithContentDescription("Zoom radar in").performClick()
+                compose.waitUntil(5000) { model.state.value.radar.rangeMeters == 37040.0 }
+                waitForLayer("aircraftSymbols")
+                assertEquals(4, model.state.value.radar.airspace.targets.size)
+                if (fault == "all") compose.onNodeWithTag("radarMapLayer").assertDoesNotExist()
+                else waitForLayer("radarMapLayer")
+            }
+        }
+    }
+
+    @Test
+    fun firstStartHasNoLocalMapLayer() {
+        ActivityScenario.launch(RadarDefaultsActivity::class.java).use { activity ->
+            lateinit var model: MainScreenViewModel
+            activity.onActivity { model = ViewModelProvider(it)[MainScreenViewModel::class.java] }
+            compose.waitUntil(10_000) { model.settingsAvailable.value }
+            assertEquals(MapProfile.OFF, model.state.value.radar.mapProfile)
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("STANDBY").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("radarMapLayer").assertDoesNotExist()
+            compose.onNodeWithContentDescription("Cycle map profile").assertExists()
+        }
+    }
+
+    private fun waitForLayer(tag: String) {
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    private fun capture(name: String, bounds: Rect, anchors: List<Offset>, profile: MapProfile) {
+        val visible = profile != MapProfile.OFF
+        compose.waitForIdle()
+        val instrument = InstrumentationRegistry.getInstrumentation()
+        val directory = checkNotNull(instrument.targetContext.getExternalFilesDir(null))
+        val density = instrument.targetContext.resources.displayMetrics.density
+        val radius = (10 * density).toInt()
+        // Android may still present the preceding buffer after Compose reports the Canvas.
+        // Check the actual fixture rings and green aircraft ink at current AEQD positions.
+        assertTrue(anchors.size >= 2)
+        var samples = 0
+        compose.waitUntil(5_000) {
+            val image = instrument.uiAutomation.takeScreenshot() ?: return@waitUntil false
+            try {
+                val water = image.waterFill(bounds)
+                val matches = anchors.count { anchor ->
+                    var ring = 0
+                    var aircraft = 0
+                    for (dy in -radius..radius) for (dx in -radius..radius) {
+                        val x = anchor.x.toInt() + dx
+                        val y = anchor.y.toInt() + dy
+                        if (x !in 0 until image.width || y !in 0 until image.height) continue
+                        val color = image.getPixel(x, y)
+                        val r = Color.red(color)
+                        val g = Color.green(color)
+                        val b = Color.blue(color)
+                        if (r in 135..172 && g in 155..198 && b in 150..191 && b > r + 10) ring++
+                        if (g > 160 && g > r + 65 && g > b + 35) aircraft++
+                    }
+                    aircraft >= 3 && (!visible || ring >= 2)
+                }
+                android.util.Log.i("RadarMapTest", "$name sample=${++samples} water=$water matches=$matches/${anchors.size}")
+                if (water != expectedFill(profile) || matches != anchors.size) return@waitUntil false
+                File(directory, "$name.png").outputStream().use {
+                    check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
+                }
+                true
+            } finally {
+                image.recycle()
+            }
+        }
+    }
+
+    // The test area contains water even at the most detailed test range.
+    private fun expectedFill(profile: MapProfile) = when (profile) {
+        MapProfile.GEO -> 0xFF1F454A.toInt()
+        MapProfile.NAV -> 0xFF172F40.toInt()
+        else -> null
+    }
+
+    private fun Bitmap.waterFill(bounds: Rect): Int? {
+        for (y in bounds.top.toInt() until bounds.bottom.toInt() step 8) {
+            for (x in bounds.left.toInt() until bounds.right.toInt() step 8) {
+                val pixel = getPixel(x, y)
+                if (pixel == expectedFill(MapProfile.GEO) || pixel == expectedFill(MapProfile.NAV)) return pixel
+            }
+        }
+        return null
+    }
+}

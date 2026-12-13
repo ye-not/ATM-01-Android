@@ -1,6 +1,11 @@
 package com.yenot.atm01
 
 import android.view.WindowManager
+import androidx.lifecycle.ViewModelProvider
+import com.yenot.atm01.core.domain.settings.DistanceUnit
+import com.yenot.atm01.core.domain.settings.InstrumentSettings
+import com.yenot.atm01.core.domain.maps.MapProfile
+import com.yenot.atm01.ui.main.MainScreenViewModel
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -21,6 +26,27 @@ class SettingsIntegrationTest {
     @get:Rule
     val composeRule = createEmptyComposeRule()
 
+    @Test fun restoresSavedMapAndMetricRange() {
+        val repo = DataStoreSettingsRepository(InstrumentationRegistry.getInstrumentation().targetContext)
+        val original = runBlocking { repo.settings.first() }
+        val saved = InstrumentSettings(mapProfile = MapProfile.NAV, distanceUnit = DistanceUnit.KM,
+            initialRangeMeters = 160000.0)
+        try {
+            runBlocking { repo.update { saved } }
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                lateinit var model: MainScreenViewModel
+                scenario.onActivity { model = ViewModelProvider(it)[MainScreenViewModel::class.java] }
+                composeRule.waitUntil(10000) {
+                    val radar = model.state.value.radar
+                    radar.mapProfile == MapProfile.NAV && radar.rangeMeters == 160000.0 &&
+                        model.settings.value?.distanceUnit == DistanceUnit.KM
+                }
+            }
+        } finally {
+            runBlocking { repo.update { original } }
+        }
+    }
+
     @Test
     fun usesStoredStartupRangeAndAppliesWindowSettingsWithoutResettingLiveRange() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -28,7 +54,7 @@ class SettingsIntegrationTest {
         val original = runBlocking { repository.settings.first() }
         try {
             runBlocking {
-                repository.update { it.copy(initialRangeMeters = 37_040.0, immersiveMode = false, keepScreenOn = false) }
+                repository.update { it.copy(distanceUnit = DistanceUnit.NM, initialRangeMeters = 37_040.0, immersiveMode = false, keepScreenOn = false) }
             }
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 composeRule.onAllNodesWithText("20 NM").assertCountEquals(2)

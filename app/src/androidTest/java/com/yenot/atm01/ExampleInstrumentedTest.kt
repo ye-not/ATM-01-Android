@@ -17,8 +17,12 @@ import org.junit.Assert.*
 class ExampleInstrumentedTest {
     @Test
     fun useAppContext() {
-        // Context of the app under test.
-        val appContext = InstrumentationRegistry.getInstrumentation().targetContext
-        assertEquals("com.yenot.atm01", appContext.packageName)
+        val runner = InstrumentationRegistry.getInstrumentation()
+        // The isolated regression APK must never target the user's installation.
+        val expected = when (runner.context.packageName) {
+            "com.yenot.atm01.stagecheck.test" -> "com.yenot.atm01.stagecheck"
+            else -> "com.yenot.atm01"
+        }
+        assertEquals(expected, runner.targetContext.packageName)
     }
 }

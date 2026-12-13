@@ -68,6 +68,8 @@ internal class DataStoreSettingsRepository(
                 preferences[Keys.latitude] = center.latitudeDegrees
                 preferences[Keys.longitude] = center.longitudeDegrees
             }
+            preferences[Keys.mapProfile] = settings.mapProfile.name
+            preferences[Keys.cache] = settings.cacheMiB
             preferences[Keys.range] = settings.initialRangeMeters
             preferences[Keys.distance] = settings.distanceUnit.name
             preferences[Keys.altitude] = settings.altitudeUnit.name
@@ -114,6 +116,8 @@ private fun Preferences.toSettings(): InstrumentSettings {
         this[Keys.maximumAltitude]?.takeIf { it.isFinite() })
     return InstrumentSettings(
         observationCenter = center,
+        mapProfile = enumOrDefault(Keys.mapProfile, defaults.mapProfile),
+        cacheMiB = this[Keys.cache]?.takeIf { it in setOf(256,512,1024,2048,5120) } ?: defaults.cacheMiB,
         initialRangeMeters = RadarRanges.storedMeters(this[Keys.range], distanceUnit),
         distanceUnit = distanceUnit,
         altitudeUnit = enumOrDefault(Keys.altitude, defaults.altitudeUnit),
@@ -136,6 +140,8 @@ private inline fun <reified T : Enum<T>> Preferences.enumOrDefault(key: Preferen
     enumValues<T>().firstOrNull { it.name == this[key] } ?: default
 
 private object Keys {
+    val mapProfile = stringPreferencesKey("map_profile")
+    val cache = androidx.datastore.preferences.core.intPreferencesKey("map_cache_mib")
     val latitude = doublePreferencesKey("center_latitude_degrees")
     val longitude = doublePreferencesKey("center_longitude_degrees")
     val range = doublePreferencesKey("initial_range_meters")

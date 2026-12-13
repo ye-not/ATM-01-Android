@@ -36,6 +36,8 @@ sealed interface InputAction {
 
     data object Tap : InputAction
 
+    data class Place(val command: ControlCommand.Radar.Place) : InputAction
+
     data class SelectTrack(val key: TrackKey?) : InputAction
 
     data class SetFilters(val filters: RadarFilters) : InputAction

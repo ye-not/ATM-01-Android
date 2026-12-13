@@ -67,12 +67,18 @@ internal fun SettingsScreen(
     onApply: (ProviderEdit?) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
-    provider: ProviderSetting? = null
+    provider: ProviderSetting? = null,
+    radar: com.yenot.atm01.ui.main.RadarUiState? = null
 ) {
     var edit by remember { mutableStateOf<ProviderEdit?>(null) }
     val draft = editor.draft
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
+    var section by rememberSaveable { mutableStateOf("GENERAL") }
+    val permission = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()
+    ) { onApply(edit) }
+    val context = androidx.compose.ui.platform.LocalContext.current
     var confirmReset by rememberSaveable { mutableStateOf(false) }
 
     BackHandler { if (!editor.saving) onClose() }
@@ -82,7 +88,16 @@ internal fun SettingsScreen(
             .padding(AtmDimensions.SpaceMd),
         verticalArrangement = Arrangement.spacedBy(AtmDimensions.SpaceMd)
     ) {
-        Text("ATM-01 / SETTINGS", color = AtmColors.Primary, style = AtmTypography.InstrumentTitle)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("ATM-01 / SETTINGS", Modifier.weight(1f), color = AtmColors.Primary, style = AtmTypography.InstrumentTitle)
+            if (radar != null) for (name in listOf("GENERAL", "MAPS", "LOCATION")) {
+                OutlinedButton(enabled = !editor.saving, onClick = {
+                    focus.clearFocus()
+                    keyboard?.hide()
+                    section = name
+                }) { Text(name, color = if (section == name) AtmColors.Primary else AtmColors.TextSecondary) }
+            }
+        }
         if (!available) {
             Text(
                 "Settings storage is unavailable. Waiting to reconnect.",
@@ -93,7 +108,11 @@ internal fun SettingsScreen(
             if (draft != null) {
                 val enabled = !editor.saving
                 val scroll = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-                if (maxWidth >= 720.dp) {
+                if (section == "MAPS") {
+                    Column(scroll) { MapSettings(draft, enabled, onEdit) }
+                } else if (section == "LOCATION" && radar != null) {
+                    Column(scroll) { LocationSettings(radar, draft, enabled, onEdit) }
+                } else if (maxWidth >= 720.dp) {
                     Row(scroll, horizontalArrangement = Arrangement.spacedBy(AtmDimensions.SpaceMd)) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(AtmDimensions.SpaceMd)) {
                             RadarConfiguration(draft, enabled, onEdit)
@@ -124,9 +143,14 @@ internal fun SettingsScreen(
                 onClick = {
                     focus.clearFocus()
                     keyboard?.hide()
-                    onApply(edit)
+                    if (draft?.homeAuto == true && context.checkSelfPermission(
+                            android.Manifest.permission.ACCESS_COARSE_LOCATION) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                        permission.launch(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION,
+                            android.Manifest.permission.ACCESS_COARSE_LOCATION))
+                    } else onApply(edit)
                 },
                 enabled = available && draft != null && !editor.saving &&
+                    (draft.homeAuto != false || draft.manualHome != null) &&
                     draft.coordinateError == null && draft.historyError == null && draft.altitudeError == null
             ) {
                 Text(if (editor.saving) "SAVING…" else "APPLY", style = AtmTypography.InstrumentLabel)
@@ -275,7 +299,7 @@ internal fun Section(title: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun SignedDecimalField(name: String, value: String, enabled: Boolean, invalid: Boolean, onChange: (String) -> Unit) {
+internal fun SignedDecimalField(name: String, value: String, enabled: Boolean, invalid: Boolean, onChange: (String) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(AtmDimensions.SpaceSm), verticalAlignment = Alignment.CenterVertically) {
         OutlinedTextField(
             value = value, onValueChange = onChange, label = { Text(name) },

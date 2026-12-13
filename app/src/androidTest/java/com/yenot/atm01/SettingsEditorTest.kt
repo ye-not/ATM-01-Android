@@ -1,6 +1,7 @@
 package com.yenot.atm01
 
 import androidx.lifecycle.viewModelScope
+import com.yenot.atm01.core.domain.control.*
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.yenot.atm01.core.domain.settings.DistanceUnit
 import com.yenot.atm01.core.domain.settings.InstrumentSettings
@@ -11,6 +12,7 @@ import com.yenot.atm01.ui.main.MainScreenViewModel
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -77,6 +79,62 @@ class SettingsEditorTest {
         val conflicted = model.editor.first { it?.saveError != null }
         assertEquals("21", conflicted?.draft?.historyDays)
         assertEquals(newer, store.snapshots.value.settings)
+    }
+
+    @Test fun failedMapCommandUsesPreferenceNotification() = withEditor { model, store ->
+        assertTrue(RadarInputMapper.MAP in radarPreferenceControls)
+        kotlinx.coroutines.coroutineScope {
+            val result = async {
+                model.dispatch(CommandRequest(ControlCommand.Radar.CycleMap, InputOrigin.TOUCHSCREEN, java.time.Instant.now()))
+            }
+            store.writes.receive()
+            store.finishWrite.send(false)
+            assertEquals(CommandResult.Rejected("Map profile not saved"), result.await())
+            assertEquals(InstrumentSettings().mapProfile, model.state.value.radar.mapProfile)
+        }
+    }
+
+    @Test fun applyWinsOverDelayedStartup() = withEditor { model, store ->
+        val sizes = mutableListOf<Int>()
+        onMain {
+            model.resizeTiles = { sizes.add(it) }
+            model.openSettings()
+            model.editSettings { it.copy(values = it.values.copy(cacheMiB = 256)) }
+            model.applySettings()
+        }
+        store.writes.receive()
+        store.finishWrite.send(true)
+        model.editor.first { it == null }
+        withContext(Dispatchers.Main) { model.applyStartupCacheSize() }
+        assertEquals(listOf(256), sizes)
+    }
+
+    @Test fun partialApplyReportsEachFailureAndRetriesOnlyPendingWork() = withEditor { model, store ->
+        var cleared = 0
+        onMain {
+            model.openSettings()
+            model.editSettings { it.copy(values = it.values.copy(cacheMiB = 256), clearCache = true,
+                homeAuto = false, homeLat = "0", homeLon = "0") }
+            model.resizeTiles = { throw IOException() }
+            model.clearTiles = { throw IOException() }
+        }
+        suspend fun attempt(expected: String) {
+            onMain { model.applySettings() }
+            store.writes.receive()
+            store.finishWrite.send(true)
+            val state = model.editor.first { it?.saveError != null }!!
+            assertTrue(state.saveError!!.contains("General settings saved. $expected"))
+            assertEquals(256, store.snapshots.value.settings.cacheMiB)
+            assertFalse(state.saving)
+        }
+        attempt("Cache size")
+        onMain { model.resizeTiles = { assertEquals(256, it) } }
+        attempt("Cache clear")
+        onMain { model.clearTiles = { cleared++ } }
+        attempt("HOME not saved")
+        assertFalse(model.editor.value!!.draft!!.clearCache)
+        attempt("HOME not saved")
+        assertEquals(1, cleared)
     }
 
     private fun withEditor(

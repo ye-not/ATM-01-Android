@@ -31,6 +31,7 @@ import com.yenot.atm01.core.model.AircraftIdentity
 import com.yenot.atm01.core.model.AircraftMotion
 import com.yenot.atm01.core.model.AircraftPosition
 import java.time.Instant
+import com.yenot.atm01.core.domain.maps.MapTiles
 
 @Composable
 fun MainScreen(
@@ -42,7 +43,8 @@ fun MainScreen(
     onSettings: (() -> Unit)? = null,
     onDiagnostics: (() -> Unit)? = null,
     testData: Boolean = false,
-    motionTime: (() -> TrackingPredictionTime)? = null
+    motionTime: (() -> TrackingPredictionTime)? = null,
+    mapTiles: MapTiles? = null
 ) {
     val indicators = state.system.toIndicators()
     BoxWithConstraints(modifier.background(AtmColors.Background)) {
@@ -60,7 +62,7 @@ fun MainScreen(
                 onDiagnostics = onDiagnostics
             )
             RadarAndAircraftPanel(state, isLandscape, Modifier.weight(1f).fillMaxWidth(), onRadarInput, settings,
-                testData, motionTime)
+                testData, motionTime, mapTiles)
             SystemStatusBar(
                 indicators = indicators,
                 versionName = versionName,
@@ -82,14 +84,21 @@ private fun RadarAndAircraftPanel(
     onRadarInput: ((String, InputAction) -> Unit)?,
     settings: InstrumentSettings,
     testData: Boolean,
-    motionTime: (() -> TrackingPredictionTime)?
+    motionTime: (() -> TrackingPredictionTime)?,
+    mapTiles: MapTiles?
 ) {
     val trackedCount = state.radar.airspace.trackedCount
     val positionTime = remember(motionTime) { { motionTime?.invoke()?.now ?: Instant.now() } }
     if (isLandscape) {
         Row(modifier) {
-            RadarDisplay(state.radar, Modifier.weight(0.7f).fillMaxHeight(), onRadarInput, testData, settings, motionTime)
-            AircraftInfoPanel(
+            RadarDisplay(state.radar, Modifier.weight(0.7f).fillMaxHeight(), onRadarInput, testData, settings, motionTime,
+                mapTiles)
+            if (state.radar.openSite?.let { it != 0L } == true) {
+                SitePanel(state.radar, Modifier.weight(if (isLandscape) 0.3f else 1f)
+                    .fillMaxSize().padding(AtmDimensions.SpaceMd)) {
+                    onRadarInput?.invoke(com.yenot.atm01.core.domain.control.RadarInputMapper.PLACES, InputAction.Place(it))
+                }
+            } else AircraftInfoPanel(
                 trackedCount,
                 state.radar.selectedAircraft,
                 Modifier.weight(0.3f).fillMaxHeight().padding(
@@ -105,8 +114,14 @@ private fun RadarAndAircraftPanel(
         }
     } else {
         Column(modifier) {
-            RadarDisplay(state.radar, Modifier.weight(1f).fillMaxWidth(), onRadarInput, testData, settings, motionTime)
-            AircraftInfoPanel(
+            RadarDisplay(state.radar, Modifier.weight(1f).fillMaxWidth(), onRadarInput, testData, settings, motionTime,
+                mapTiles)
+            if (state.radar.openSite?.let { it != 0L } == true) {
+                SitePanel(state.radar, Modifier.weight(if (isLandscape) 0.3f else 1f)
+                    .fillMaxSize().padding(AtmDimensions.SpaceMd)) {
+                    onRadarInput?.invoke(com.yenot.atm01.core.domain.control.RadarInputMapper.PLACES, InputAction.Place(it))
+                }
+            } else AircraftInfoPanel(
                 trackedCount,
                 state.radar.selectedAircraft,
                 Modifier.weight(1f).fillMaxWidth().padding(

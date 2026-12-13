@@ -39,6 +39,7 @@ import com.yenot.atm01.core.domain.control.InputEvent
 import com.yenot.atm01.core.domain.control.InputMappingResult
 import com.yenot.atm01.core.domain.control.InputOrigin
 import com.yenot.atm01.core.domain.control.RadarInputMapper
+import com.yenot.atm01.core.domain.maps.MapTiles
 import com.yenot.atm01.data.diagnostics.NetworkDiagnostics
 import com.yenot.atm01.data.diagnostics.observeDefaultNetwork
 import com.yenot.atm01.data.diagnostics.readDeviceDiagnostics
@@ -67,9 +68,15 @@ open class MainActivity : ComponentActivity() {
         }
     }
 
+    internal open val instrumentRepository: com.yenot.atm01.core.domain.settings.SettingsRepository by lazy {
+        DataStoreSettingsRepository(applicationContext)
+    }
+
     protected open fun createMainScreenModel(): MainScreenViewModel {
         val recordings = applicationContext.assets
-        return MainScreenViewModel(MainScreenState(), DataStoreSettingsRepository(applicationContext),
+        return MainScreenViewModel(MainScreenState(), instrumentRepository,
+            book = com.yenot.atm01.data.PlaceBook.at(noBackupFilesDir.resolve("places.preferences_pb")),
+            locator = com.yenot.atm01.data.DeviceLocation(applicationContext),
             liveEntry = com.yenot.atm01.data.live.liveEntry(),
             providers = com.yenot.atm01.data.live.LiveProviders(applicationContext.noBackupFilesDir),
             readRecording = { entry ->
@@ -81,12 +88,20 @@ open class MainActivity : ComponentActivity() {
     }
 
     protected open val testData: Boolean get() = false
+    protected open val mapTiles: MapTiles? by lazy { com.yenot.atm01.data.maps.Vnukovo.tiles(applicationContext) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT))
         @Suppress("DEPRECATION")
         val packageInfo = packageManager.getPackageInfo(packageName, 0)
+        val cache = com.yenot.atm01.data.maps.Vnukovo.cache(applicationContext)
+        viewModel.clearTiles = cache::clear
+        viewModel.resizeTiles = cache::resize
+        lifecycleScope.launch {
+            try { viewModel.applyStartupCacheSize() }
+            catch (_: java.io.IOException) { Toast.makeText(this@MainActivity, "Map cache unavailable", Toast.LENGTH_SHORT).show() }
+        }
         val networkUpdates = observeDefaultNetwork(getSystemService(ConnectivityManager::class.java))
         val readDevice = { readDeviceDiagnostics(this) }
         lifecycleScope.launch {
@@ -131,7 +146,7 @@ open class MainActivity : ComponentActivity() {
                     if (openEditor != null) {
                         SettingsScreen(
                             openEditor, settingsAvailable, viewModel::editSettings,
-                            viewModel::applySettings, viewModel::closeSettings, contentModifier, provider
+                            viewModel::applySettings, viewModel::closeSettings, contentModifier, provider, state.radar
                         )
                     } else if (diagnosticsOpen) {
                         DiagnosticsScreen(
@@ -144,7 +159,8 @@ open class MainActivity : ComponentActivity() {
                             onBack = { diagnosticsOpen = false },
                             modifier = contentModifier,
                             sourceControls = sourceControls.takeIf { viewModel.sourceControlsAvailable },
-                            onSourceAction = viewModel::controlSource
+                            onSourceAction = viewModel::controlSource,
+                            radar = state.radar, readTiles = { mapTiles?.status }
                         )
                     } else if (settings != null) {
                         MainScreen(
@@ -156,7 +172,8 @@ open class MainActivity : ComponentActivity() {
                             onSettings = viewModel::openSettings,
                             onDiagnostics = { diagnosticsOpen = true },
                             testData = testData || sourceControls.syntheticLive,
-                            motionTime = state.sourceMotionTime ?: viewModel.motionTime
+                            motionTime = state.sourceMotionTime ?: viewModel.motionTime,
+                            mapTiles = mapTiles
                         )
                     }
                 }
@@ -179,6 +196,16 @@ open class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        viewModel.foreground()
+    }
+
+    override fun onStop() {
+        viewModel.stopLocation()
+        super.onStop()
+    }
+
     override fun onPause() {
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         super.onPause()
@@ -198,7 +225,7 @@ open class MainActivity : ComponentActivity() {
 }
 
 
-private val radarPreferenceControls = setOf(
-    RadarInputMapper.DATA_TAGS, RadarInputMapper.VECTORS, RadarInputMapper.TRAILS,
-    RadarInputMapper.FILTERS, RadarInputMapper.ALERTS
+internal val radarPreferenceControls = setOf(
+    RadarInputMapper.PLACES, RadarInputMapper.DATA_TAGS, RadarInputMapper.VECTORS, RadarInputMapper.TRAILS,
+    RadarInputMapper.FILTERS, RadarInputMapper.ALERTS, RadarInputMapper.MAP
 )

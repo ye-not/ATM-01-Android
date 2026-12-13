@@ -15,9 +15,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
 import com.yenot.atm01.core.domain.settings.ObservationCenter
-import com.yenot.atm01.data.settings.DataStoreSettingsRepository
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Rule
@@ -28,7 +26,7 @@ import org.junit.runner.RunWith
 class RadarDisplayTest {
 
     @get:Rule
-    val composeRule = createAndroidComposeRule<MainActivity>()
+    val composeRule = createAndroidComposeRule<RadarDefaultsActivity>()
 
     @Test
     fun showsStandbyWithCardinalAndRangeLabels() {
@@ -101,7 +99,11 @@ class RadarDisplayTest {
     @Test
     fun touchPanPinchAndRecenterKeepReferenceAndIgnoreRotation() {
         val scope = composeRule.onNodeWithTag("radarViewport")
-        val reference = "55.97250, 37.41306"
+        val repository = composeRule.activity.instrumentRepository
+        val saved = runBlocking { repository.settings.first().observationCenter }
+        val reference = saved?.let {
+            java.lang.String.format(java.util.Locale.US, "%.5f, %.5f", it.latitudeDegrees, it.longitudeDegrees)
+        } ?: "55.59150, 37.26150"
         composeRule.onNodeWithText("CENTER $reference").assertExists()
         scope.performTouchInput { swipe(center, center + Offset(width * 0.22f, -height * 0.10f)) }
         composeRule.onNodeWithText("CENTER $reference").assertDoesNotExist()
@@ -141,7 +143,7 @@ class RadarDisplayTest {
 
     @Test
     fun polarPanAndPinchKeepReferenceAndCancellationDoesNotCarryMovementIntoNextGesture() {
-        val repository = DataStoreSettingsRepository(InstrumentationRegistry.getInstrumentation().targetContext)
+        val repository = composeRule.activity.instrumentRepository
         val original = runBlocking { repository.settings.first() }
         val reference = "89.95000, 179.99000"
         try {

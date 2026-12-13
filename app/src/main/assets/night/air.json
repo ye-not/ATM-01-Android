@@ -1,0 +1,32 @@
+{
+  "source": "https://ourairports.com/data/",
+  "license": "Public Domain",
+  "prepared": "2026-12-13",
+  "format": 2,
+  "sha256": {
+    "countries.csv": "2a9dbee691125b0cdb8ceb5fe227c48c903f99c488963b8e53e2ab366521c639",
+    "regions.csv": "9220d6582b804cfdec8432e5bb21456699c9df8969bf5d8886beb62ff0b1318b",
+    "airports.csv": "2453e1ad6da3d7c9388bb43280b61b5a471768c26c79bb97f3716893a43c354a",
+    "navaids.csv": "d7292380662c33a95214945023ec0a5b13189599305fd18be739e167a97a9bd1",
+    "runways.csv": "1098cf838e0a77e291f09f6ed7adcd6845d2b60d269ccd8f1b94a9fad8742879",
+    "airport-frequencies.csv": "c6215954b9bcf1a05f9ae0ad47f1323beaf39f5654ddf676d0fbb5953ad822a4"
+  },
+  "validation": {
+    "missing": 31260,
+    "invalid": 0,
+    "out_of_bounds": 19,
+    "mismatch": 62,
+    "accepted": 18613,
+    "length_ft": 6,
+    "width_ft": 9,
+    "frequency_mhz": 8,
+    "frequency_khz": 4,
+    "dme_frequency_khz": 0
+  },
+  "counts": {
+    "sites WHERE id>0": 86517,
+    "strips": 49954,
+    "radio": 30412,
+    "sites WHERE id<0": 11008
+  }
+}

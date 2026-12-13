@@ -72,6 +72,8 @@ class SettingsRepositoryTest {
             speedUnit = SpeedUnit.KMH,
             verticalSpeedUnit = VerticalSpeedUnit.MPS,
             historyRetention = Duration.ofDays(12),
+            mapProfile = com.yenot.atm01.core.domain.maps.MapProfile.NAV,
+            cacheMiB = 5120,
             immersiveMode = false,
             keepScreenOn = false,
             radar = RadarPreferences(DataTagMode.FULL, RadarVectorMode.OFF, RadarTrailMode.MINUTES_15,

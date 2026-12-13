@@ -16,6 +16,7 @@ java {
 dependencies {
     api(libs.kotlinx.coroutines.core)
     implementation(libs.geographiclib)
+    implementation(libs.protobuf.javalite)
     testImplementation(libs.kotlinx.coroutines.test)
     api(project(":core:model"))
     testImplementation(libs.junit)

@@ -61,6 +61,7 @@ import com.yenot.atm01.core.domain.radar.prepareTargets
 import com.yenot.atm01.core.domain.events.AviationEventState
 import com.yenot.atm01.core.domain.events.EmergencyCategory
 import com.yenot.atm01.core.domain.settings.InstrumentSettings
+import com.yenot.atm01.core.domain.maps.MapTiles
 import com.yenot.atm01.core.domain.tracking.AirspaceSnapshot
 import com.yenot.atm01.core.domain.tracking.TrackKey
 import com.yenot.atm01.core.domain.tracking.TrackingPredictionTime
@@ -81,8 +82,12 @@ fun RadarDisplay(
     onRadarInput: ((String, InputAction) -> Unit)? = null,
     testData: Boolean = false,
     settings: InstrumentSettings = InstrumentSettings(),
-    motionTime: (() -> TrackingPredictionTime)? = null
+    motionTime: (() -> TrackingPredictionTime)? = null,
+    mapTiles: MapTiles? = null
 ) {
+    if (state.openSite == 0L) PlacesDialog(state) {
+        onRadarInput?.invoke(RadarInputMapper.PLACES, InputAction.Place(it))
+    }
     val locale = LocalConfiguration.current.locales[0]
     val ranges = remember(state.rangeMeters, state.distanceUnit, locale) {
         (1..RING_COUNT).map { ring ->
@@ -117,6 +122,17 @@ fun RadarDisplay(
                     onClick = { onRadarInput?.invoke(RadarInputMapper.ALERTS, InputAction.Tap) }
                 )
                 RadarFilterControl(state.filters, settings.altitudeUnit, onRadarInput)
+                if (mapTiles != null) {
+                    RadarZoomButton(
+                        symbol = "MAP ${state.mapProfile}",
+                        description = "Cycle map profile",
+                        enabled = true,
+                        onClick = { onRadarInput?.invoke(RadarInputMapper.MAP, InputAction.Tap) }
+                    )
+                    RadarZoomButton(if (state.needsReference) "PLACES · SET REF" else "PLACES", "Open places", true) {
+                        onRadarInput?.invoke(RadarInputMapper.PLACES, InputAction.Tap)
+                    }
+                }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 RadarZoomButton(
@@ -175,7 +191,8 @@ fun RadarDisplay(
             }
         }
 
-        RadarScope(ranges, state, onRadarInput, testData, TagUnits(settings), motionTime, Modifier.weight(1f).fillMaxWidth())
+        RadarScope(ranges, state, onRadarInput, testData, TagUnits(settings), motionTime, mapTiles,
+            Modifier.weight(1f).fillMaxWidth())
     }
 }
 
@@ -234,6 +251,7 @@ private fun RadarScope(
     testData: Boolean,
     units: TagUnits,
     motionTime: (() -> TrackingPredictionTime)?,
+    mapTiles: MapTiles?,
     modifier: Modifier
 ) {
     var size by remember { mutableStateOf(IntSize.Zero) }
@@ -309,11 +327,15 @@ private fun RadarScope(
     val tags = published?.takeIf { it.selection == selection }?.tags?.takeIf { it.mode == tagMode && it.units == units && it.style == style }
     val vectorsVisible = published?.vectorMode == vectorMode && vectorMode != RadarVectorMode.OFF
     val tapRadius = with(androidx.compose.ui.platform.LocalDensity.current) { 18.dp.toPx() }
+    val chart = rememberChart(geometry, state.mapProfile)
     val tapTarget by rememberUpdatedState<(Offset) -> Unit>({ point ->
-        if (published != null) {
-            val hit = hitRadarTarget(point, tags?.placements.orEmpty(), marks, tapRadius)
-            sendInput?.invoke(RadarInputMapper.SURFACE, InputAction.SelectTrack(hit))
-        }
+        val hit = hitRadarTarget(point, tags?.placements.orEmpty(), marks, tapRadius)
+        val site = if (hit == null && (published != null || airspace.targets.isEmpty()))
+            chart.minByOrNull { (it.at - point).getDistance() }?.takeIf { (it.at - point).getDistance() <= tapRadius }
+        else null
+        if (site != null) sendInput?.invoke(RadarInputMapper.PLACES,
+            InputAction.Place(com.yenot.atm01.core.domain.control.ControlCommand.Radar.Place.Open(site.site.id)))
+        else if (published != null) sendInput?.invoke(RadarInputMapper.SURFACE, InputAction.SelectTrack(hit))
     })
     val gestures = if (onRadarInput == null) Modifier else Modifier.radarGestures(onTap = { tapTarget(it) }) { gesture ->
         sendInput?.invoke(RadarInputMapper.SURFACE, InputAction.MoveRadar(gesture))
@@ -321,7 +343,18 @@ private fun RadarScope(
     Box(modifier.clipToBounds().onSizeChanged { size = it }.testTag("radarViewport").then(gestures),
         contentAlignment = Alignment.Center) {
         if (viewport != null) {
+            if (mapTiles != null) {
+                RadarMapLayer(geometry, mapTiles, state.mapProfile, Modifier.matchParentSize())
+            }
+            if (mapTiles?.coverage != null && state.mapProfile != com.yenot.atm01.core.domain.maps.MapProfile.OFF) {
+                Text("VKO DEMO · Protomaps · © OpenStreetMap contributors · openstreetmap.org/copyright",
+                    Modifier.align(Alignment.BottomStart).background(AtmColors.RadarBackground).padding(2.dp),
+                    color = AtmColors.TextSecondary, style = AtmTypography.InstrumentLabel)
+            }
             RadarGrid(viewport, Modifier.matchParentSize())
+            AirChart(chart, Modifier.matchParentSize())
+            if (state.mapProfile != com.yenot.atm01.core.domain.maps.MapProfile.OFF)
+                HomeMark(state.places?.home, geometry, Modifier.matchParentSize())
             val radius = viewport.outerRadiusPixels
             val cardinal = radius * 0.88
             RadarLabel("N", 0.0, -cardinal, cardinal = true)

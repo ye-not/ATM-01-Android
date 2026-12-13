@@ -23,9 +23,12 @@ data class InstrumentSettings(
     val historyRetention: Duration = Duration.ofDays(7),
     val immersiveMode: Boolean = true,
     val keepScreenOn: Boolean = true,
-    val radar: RadarPreferences = RadarPreferences()
+    val radar: RadarPreferences = RadarPreferences(),
+    val mapProfile: com.yenot.atm01.core.domain.maps.MapProfile = com.yenot.atm01.core.domain.maps.MapProfile.OFF,
+    val cacheMiB: Int = 512
 ) {
     init {
+        require(cacheMiB in setOf(256,512,1024,2048,5120))
         require(initialRangeMeters in RadarRanges.optionsMeters(distanceUnit))
         require(!historyRetention.isNegative && !historyRetention.isZero)
     }

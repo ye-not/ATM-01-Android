@@ -252,6 +252,37 @@ class SettingsReadRecoveryTest {
         }
     }
 
+    @Test fun startupWaitsForConfirmedCacheSizeAndAppliesOnlyOnce() = runBlocking {
+        withTimeout(5000) {
+            for (failFirst in listOf(false, true)) {
+                val reads = ControlledReads()
+                val model = withContext(Dispatchers.Main) { MainScreenViewModel(MainScreenState(), reads.repository) }
+                val sizes = Channel<Int>(Channel.UNLIMITED)
+                model.resizeTiles = { sizes.trySend(it) }
+                val startup = launch(Dispatchers.Main) { model.applyStartupCacheSize() }
+                try {
+                    reads.attempts.receive()
+                    if (failFirst) {
+                        reads.fail(IOException("Not available yet"))
+                        reads.retryDelays.receive()
+                        assertEquals(512, model.settings.first { it != null }!!.cacheMiB)
+                        withContext(Dispatchers.Main) { assertTrue(sizes.tryReceive().isFailure) }
+                        reads.allowRetry()
+                        reads.attempts.receive()
+                    }
+                    reads.publish(InstrumentSettings(cacheMiB = 256))
+                    startup.join()
+                    assertEquals(256, sizes.receive())
+                    withContext(Dispatchers.Main) { model.applyStartupCacheSize() }
+                    assertTrue(sizes.tryReceive().isFailure)
+                } finally {
+                    startup.cancel()
+                    model.viewModelScope.cancel()
+                }
+            }
+        }
+    }
+
     private class ControlledReads : DataStore<Preferences> {
         val attempts = Channel<Unit>(Channel.UNLIMITED)
         val retryDelays = Channel<Long>(Channel.UNLIMITED)
@@ -276,6 +307,7 @@ class SettingsReadRecoveryTest {
                 Result.success(
                     preferencesOf(
                         doublePreferencesKey("initial_range_meters") to settings.initialRangeMeters,
+                        androidx.datastore.preferences.core.intPreferencesKey("map_cache_mib") to settings.cacheMiB,
                         booleanPreferencesKey("keep_screen_on") to settings.keepScreenOn
                     )
                 )

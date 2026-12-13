@@ -36,7 +36,8 @@ class DiagnosticsScreenTest {
         for (text in listOf(
             version, versionCode, Build.MODEL, "${Build.VERSION.RELEASE} / ${Build.VERSION.SDK_INT}",
             "Screen resolution", "Available / total RAM", "Free internal storage", "AVAILABLE",
-            "Last successful retrieval", "NOT IMPLEMENTED"
+            "Last successful retrieval", "NOT IMPLEMENTED",
+            "Local package", "OurAirports", "Fix age", "548 tiles"
         )) {
             waitForText(text)
             composeRule.onNodeWithText(text).performScrollTo().assertIsDisplayed()

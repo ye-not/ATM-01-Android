@@ -10,6 +10,26 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class SettingsDraftTest {
+    @Test fun smallCoordinatesSurviveRepeatedApply() {
+        for (lat in listOf(0.000032, -0.000000123456789, 0.0, -90.0, 90.0)) {
+            val settings = InstrumentSettings(observationCenter = ObservationCenter(lat, 180.0))
+            val draft = SettingsDraft(settings)
+            assertEquals(false, draft.latitude.contains('E', ignoreCase = true))
+            assertEquals(settings, SettingsDraft(draft.validatedSettings()!!).validatedSettings())
+            assertEquals(lat, draft.copy(homeLat=draft.latitude, homeLon=draft.longitude).manualHome!!.latitudeDegrees, 0.0)
+        }
+    }
+
+    @Test fun locationIsIndependentOfReferenceAndChecksBothCoordinates() {
+        val settings = InstrumentSettings(observationCenter = ObservationCenter(55.0,37.0), cacheMiB = 2048)
+        val invalid = SettingsDraft(settings,homeAuto=false,homeLat="91",homeLon="10")
+        assertNull(invalid.validatedSettings())
+        val valid = invalid.copy(homeLat="-33,5")
+        assertEquals(-33.5,valid.manualHome!!.latitudeDegrees,0.0)
+        assertEquals(settings,valid.validatedSettings())
+        assertEquals(settings,invalid.copy(homeAuto=true).validatedSettings())
+    }
+
     @Test
     fun acceptsBlankPairAndSignedDecimalCoordinates() {
         val draft = SettingsDraft(InstrumentSettings())

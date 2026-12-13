@@ -1,6 +1,7 @@
 package com.yenot.atm01.ui.main
 
 import com.yenot.atm01.core.domain.control.RadarRanges
+import com.yenot.atm01.core.domain.maps.MapProfile
 import com.yenot.atm01.core.domain.radar.RadarNavigation
 import com.yenot.atm01.core.domain.settings.DistanceUnit
 import com.yenot.atm01.core.domain.settings.RadarPreferences
@@ -17,7 +18,12 @@ data class RadarUiState(
     val navigation: RadarNavigation = RadarNavigation(),
     val preferences: RadarPreferences = RadarPreferences(),
     val followEnabled: Boolean = false,
-    val lastLostAircraft: Aircraft? = null
+    val lastLostAircraft: Aircraft? = null,
+    val places: com.yenot.atm01.data.SavedPlaces? = null,
+    val homeStatus: String = "",
+    val needsReference: Boolean = false,
+    val openSite: Long? = null,
+    val mapProfile: MapProfile = MapProfile.OFF
 ) {
     init {
         require(rangeMeters in RadarRanges.optionsMeters(distanceUnit))

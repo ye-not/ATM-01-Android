@@ -20,6 +20,20 @@ sealed interface ControlCommand {
 
         data object Recenter : Radar
 
+        data object CycleMap : Radar
+
+        sealed interface Place : Radar {
+            data object Locate : Place
+            data class ManualHome(val point: com.yenot.atm01.core.model.GeoPoint) : Place
+            data class Add(val name: String, val point: com.yenot.atm01.core.model.GeoPoint, val site: Long? = null) : Place
+            data class Rename(val key: String, val name: String) : Place
+            data class Move(val key: String, val step: Int) : Place
+            data class Delete(val key: String) : Place
+            data class Open(val id: Long? = 0L) : Place
+            data class Center(val point: com.yenot.atm01.core.model.GeoPoint) : Place
+            data class Reference(val point: com.yenot.atm01.core.model.GeoPoint) : Place
+        }
+
         data object CycleDataTagMode : Radar
 
         data object CycleVectorMode : Radar
