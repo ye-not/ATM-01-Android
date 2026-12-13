@@ -86,6 +86,7 @@ internal class InstrumentSources(
     private val entry: LiveEntry? = null,
     private val queries: Flow<AircraftQuery>? = null,
     private val providers: LiveProviders? = null,
+    private val events: com.yenot.atm01.data.EventDesk? = null,
     private val showFrame: suspend (InstrumentFrame) -> Unit
 ) {
     private val policy = TrackingPolicy(Duration.ofSeconds(10), Duration.ofSeconds(20), Duration.ofSeconds(40), 1000)
@@ -122,6 +123,7 @@ internal class InstrumentSources(
                 stop()
                 val session = action.session
                 val tracker = AircraftTracker(session.live.info.id, policy)
+                events?.bind(tracker, DataSourceType.LIVE)
                 val clock = tracker::motionTime
                 val label = if (action.synthetic) "LIVE · TEST DATA" else "LIVE"
                 showFrame(InstrumentFrame(tracker.snapshots.value, label, clock, clearSelection = true))
@@ -163,6 +165,7 @@ internal class InstrumentSources(
                 }
                 stop()
                 val session = ReplaySession(recording, policy, scope)
+                session.bindEvents = { tracker, restored -> events?.bind(tracker, DataSourceType.REPLAY, restored) }
                 session.setSpeed(state.value.speed)
                 replay = session
                 state.value = state.value.copy(type = DataSourceType.REPLAY, durationMillis = recording.durationMillis)
@@ -216,6 +219,7 @@ internal class InstrumentSources(
 
     private suspend fun startSimulator(source: SyntheticAircraftSource, query: AircraftQuery) {
         val tracker = AircraftTracker(source.info.id, policy, source.clock)
+        events?.bind(tracker, DataSourceType.SIMULATOR)
         val clock = tracker::motionTime
         showFrame(InstrumentFrame(tracker.snapshots.value, SIMULATOR_LABEL, clock, clearSelection = true))
         val collection = scope.launch { tracker.collect(source, query, ticks()) }
@@ -274,6 +278,7 @@ internal class InstrumentSources(
         simulator = null
         replay?.stop()
         replay = null
+        events?.stop()
         showFrame(InstrumentFrame(clearSelection = true))
         state.value = state.value.copy(
             live = standby, syntheticLive = false, type = null, playback = ReplayState.STOPPED, positionMillis = 0, durationMillis = null, error = null

@@ -75,6 +75,7 @@ open class MainActivity : ComponentActivity() {
     protected open fun createMainScreenModel(): MainScreenViewModel {
         val recordings = applicationContext.assets
         return MainScreenViewModel(MainScreenState(), instrumentRepository,
+            eventContext = applicationContext,
             book = com.yenot.atm01.data.PlaceBook.at(noBackupFilesDir.resolve("places.preferences_pb")),
             locator = com.yenot.atm01.data.DeviceLocation(applicationContext),
             liveEntry = com.yenot.atm01.data.live.liveEntry(),

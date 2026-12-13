@@ -10,7 +10,7 @@ import com.yenot.atm01.core.domain.datasource.DataSourceInfo
 import com.yenot.atm01.core.domain.datasource.DataSourceState
 import com.yenot.atm01.core.domain.datasource.DataSourceStatus
 import com.yenot.atm01.core.domain.datasource.DataSourceType
-import com.yenot.atm01.core.domain.events.AviationEventState
+import com.yenot.atm01.core.domain.events.*
 import com.yenot.atm01.core.domain.events.EmergencyCategory
 import com.yenot.atm01.core.domain.radar.RadarFilters
 import com.yenot.atm01.core.model.Aircraft
@@ -32,6 +32,33 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AircraftTrackerTest {
+    @Test fun journalMergesAliasesAndCodeTransitions() = runTest {
+        val journal = Journal(DataSourceType.SIMULATOR, SOURCE)
+        val rows = mutableListOf<Entry>()
+        val alerts = mutableListOf<Entry>()
+        val fixes = mutableListOf<Fix>()
+        tracker.onPublished = { frame, at ->
+            val batch = journal.frame(frame, at)
+            rows.addAll(batch.entries.filter { it.topic == Topic.EMERGENCY })
+            alerts.addAll(batch.alerts)
+            fixes.addAll(batch.fixes)
+        }
+        val first = aircraft("local").copy(squawk = "7700")
+        send(first,first)
+        clock.moveTo(1)
+        send(aircraft("local","aabbcc",1))
+        send(first)
+        clock.moveTo(2)
+        send(aircraft("local","aabbcc",2).copy(squawk = "7600"))
+        clock.moveTo(3)
+        send(aircraft("local","aabbcc",3).copy(squawk = "1200"))
+        assertEquals(1,rows.map { it.id }.distinct().size)
+        assertEquals("CLEARED", rows.last().status)
+        assertEquals(listOf("7700","7600"),alerts.map { it.reason })
+        assertEquals(4, fixes.size)
+        assertFalse(Journal(DataSourceType.LIVE,SOURCE).persistent)
+    }
+
     private val clock = ManualClock()
     private val query = AircraftQuery(55.0, 37.0, 100_000.0)
     private val tracker = AircraftTracker(SOURCE, TrackingPolicy(seconds(10), seconds(20), seconds(30), 4), clock)

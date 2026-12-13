@@ -18,6 +18,9 @@ sealed interface ControlCommand {
             }
         }
 
+        data class Events(val panel: String?) : Radar
+        data class EventPreferences(val value: com.yenot.atm01.core.domain.events.EventOptions) : Radar
+
         data object Recenter : Radar
 
         data object CycleMap : Radar

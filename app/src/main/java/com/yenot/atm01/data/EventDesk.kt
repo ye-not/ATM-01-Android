@@ -1,0 +1,164 @@
+package com.yenot.atm01.data
+
+import android.content.Context
+import android.media.AudioManager
+import android.media.ToneGenerator
+import androidx.datastore.preferences.core.*
+import com.yenot.atm01.core.domain.datasource.DataSourceType
+import com.yenot.atm01.core.domain.events.*
+import com.yenot.atm01.core.domain.settings.InstrumentSettings
+import com.yenot.atm01.core.domain.tracking.*
+import java.time.Duration
+import java.time.Instant
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.json.JSONArray
+import org.json.JSONObject
+
+private object EventPreferences {
+    private val key = stringPreferencesKey("options")
+    @Volatile private var instance: androidx.datastore.core.DataStore<Preferences>? = null
+    @Synchronized private fun store(context: Context) = instance ?: PreferenceDataStoreFactory.create {
+        context.noBackupFilesDir.resolve("alerts.preferences_pb")
+    }.also { instance = it }
+
+    suspend fun read(context: Context): EventOptions {
+        val raw = store(context).data.first()[key] ?: return EventOptions()
+        val obj = JSONObject(raw)
+        val rows = obj.getJSONArray("rules")
+        return EventOptions(List(rows.length()) { n ->
+            val r = rows.getJSONObject(n)
+            Rule(MatchField.valueOf(r.getString("field")), r.getString("values").split(",").toSet(),
+                r.getString("name"),r.optString("group").ifEmpty { null },r.getBoolean("on"))
+        }, Topic.entries.filter { obj.optBoolean(it.name) }.toSet(),obj.getBoolean("sim"),obj.getBoolean("replay"))
+            .also { require(it.valid()) }
+    }
+
+    suspend fun write(context: Context, value: EventOptions) {
+        require(value.valid())
+        val rows = JSONArray()
+        for (r in value.rules) rows.put(JSONObject().put("name", r.name).put("field",r.field.name)
+            .put("values",r.values.joinToString(",")).put("on",r.enabled).put("group",r.group))
+        val obj = JSONObject().put("rules",rows).put("sim",value.simulatorSound).put("replay",value.replaySound)
+        value.audible.forEach { obj.put(it.name,true) }
+        store(context).edit { it[key] = obj.toString() }
+    }
+}
+
+internal class EventDesk(private val context: Context, private val scope: CoroutineScope,
+                         private val settings: StateFlow<InstrumentSettings?>) {
+    val panel = MutableStateFlow<String?>(null)
+    val options = MutableStateFlow<EventOptions?>(null)
+    val fault = MutableStateFlow("")
+    val banner = MutableStateFlow<Entry?>(null)
+    val current = MutableStateFlow<Journal?>(null)
+    val live = MutableStateFlow<List<Entry>>(emptyList())
+    private val db = EventStore(context.noBackupFilesDir)
+    private val lock = Mutex()
+    private val writes = Channel<Pair<Journal, Delta>>(16)
+    private var last = Instant.EPOCH
+    private var notice: Job? = null
+    val retention get() = settings.value?.historyRetention ?: Duration.ofDays(7)
+    private suspend fun guarded(code: () -> Unit) {
+        try { lock.withLock { code() } }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { fault.value = "EVENT STORAGE ERROR · DATA MAY BE INCOMPLETE" }
+    }
+    init {
+        scope.launch(Dispatchers.IO) {
+            try { options.value = EventPreferences.read(context) }
+            catch (_: Exception) { fault.value = "EVENT SETTINGS UNAVAILABLE" }
+            try {
+                for ((owner,delta) in writes) guarded { db.save(owner,delta,System.currentTimeMillis()) }
+            } finally { withContext(NonCancellable) { lock.withLock { db.close() } } }
+        }
+        scope.launch(Dispatchers.IO) {
+            settings.filterNotNull().first()
+            while (isActive) {
+                guarded { db.prune(System.currentTimeMillis(), retention) }
+                delay(60000)
+            }
+        }
+    }
+
+    suspend fun save(value: EventOptions): Boolean = withContext(Dispatchers.IO) {
+        try {
+            check(options.value != null)
+            EventPreferences.write(context,value)
+            options.value = value
+            true
+        } catch (_: Exception) { fault.value = "RULES NOT SAVED"; false }
+    }
+
+    suspend fun rows(since: Long, topic: Topic?, track: String?) = withContext(Dispatchers.IO) {
+        var result = 0 to emptyList<Record>()
+        guarded { result = db.list(since,topic,track) }
+        result
+    }
+
+    suspend fun points(session: String, track: String) = withContext(Dispatchers.IO) {
+        var result = emptyList<Sample>()
+        guarded { result = db.history(session,track,System.currentTimeMillis()-retention.toMillis()) }
+        result
+    }
+
+    @Synchronized fun bind(tracker: AircraftTracker, type: DataSourceType, restored: Boolean = false) {
+        stop()
+        val owner = Journal(type,requireNotNull(tracker.snapshots.value.status).sourceId)
+        current.value = owner
+        last = tracker.motionTime().now
+        var quiet = restored
+        tracker.onPublished = { frame, now ->
+            synchronized(this) {
+                if (current.value === owner) {
+                    last = now
+                    val delta = owner.frame(frame,now,options.value?.rules.orEmpty())
+                    publish(owner,delta,quiet)
+                    quiet = false
+                }
+            }
+        }
+    }
+
+    @Synchronized fun stop() {
+        current.value?.let { publish(it,it.stop(last),true) }
+        current.value = null
+        live.value = emptyList()
+        notice?.cancel()
+        banner.value = null
+    }
+
+    private fun publish(owner: Journal, delta: Delta, quiet: Boolean) {
+        if (delta.entries.isEmpty() && delta.fixes.isEmpty() && delta.promotions.isEmpty()) return
+        if (owner.persistent) {
+            if (!writes.trySend(owner to delta).isSuccess) fault.value = "EVENT QUEUE FULL · GAP"
+        } else if (delta.entries.isNotEmpty()) {
+            live.value = (delta.entries.asReversed() + live.value).distinctBy { it.id to it.revision }.take(200)
+        }
+        if (quiet) return
+        val alert = delta.alerts.minByOrNull { it.topic.ordinal }
+            ?: delta.entries.firstOrNull { it.topic == Topic.SYSTEM } ?: return
+        if (banner.value?.topic == Topic.EMERGENCY && alert.topic != Topic.EMERGENCY) return
+        notice?.cancel()
+        banner.value = alert
+        notice = scope.launch(Dispatchers.IO) {
+            val audio = context.getSystemService(AudioManager::class.java)
+            if (options.value?.sounds(alert) == true && audio.ringerMode == AudioManager.RINGER_MODE_NORMAL &&
+                audio.getStreamVolume(AudioManager.STREAM_NOTIFICATION) > 0) {
+                try {
+                    val tone = ToneGenerator(AudioManager.STREAM_NOTIFICATION,70)
+                    try {
+                        tone.startTone(if (alert.topic == Topic.EMERGENCY) ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD
+                            else ToneGenerator.TONE_PROP_BEEP,400)
+                        delay(450)
+                    } finally { tone.release() }
+                } catch (_: RuntimeException) { fault.value = "AUDIO UNAVAILABLE" }
+            }
+            delay(4500)
+            banner.compareAndSet(alert,null)
+        }
+    }
+}

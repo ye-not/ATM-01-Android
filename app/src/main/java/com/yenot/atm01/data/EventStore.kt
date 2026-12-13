@@ -1,0 +1,136 @@
+package com.yenot.atm01.data
+
+import android.database.sqlite.SQLiteDatabase
+import com.yenot.atm01.core.domain.events.*
+import java.io.Closeable
+import java.io.File
+import java.time.Duration
+
+internal data class Record(val id: String, val session: String, val mode: String, val source: String,
+    val track: String, val category: String, val reason: String, val status: String,
+    val start: Long, val updated: Long, val label: String, val baro: Double?, val geo: Double?)
+
+internal data class Sample(val session: String, val time: Long, val lat: Double, val lon: Double,
+                           val baro: Double?, val geo: Double?)
+
+/** Serialized by the event writer. Session times are distinct from the UTC retention clock. */
+internal class EventStore(private val dir: File, private val limit: Long = 256L * 1024 * 1024) : Closeable {
+    private val files = mutableMapOf<String,SQLiteDatabase>()
+    private fun db(name: String) = files.getOrPut(name) {
+        val file = dir.resolve("$name.db")
+        val database = SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.CREATE_IF_NECESSARY,
+            { throw android.database.sqlite.SQLiteException("Database unavailable") })
+        try {
+            if (database.version == 0) {
+                database.execSQL("PRAGMA auto_vacuum=FULL")
+                database.transaction {
+                    if (name == "events") {
+                        execSQL("""CREATE TABLE episodes(id TEXT, session TEXT, mode TEXT, source TEXT,
+                            track TEXT, category TEXT, reason TEXT, status TEXT, start INTEGER, updated INTEGER,
+                            label TEXT, baro REAL, geo REAL, saved INTEGER, revision INTEGER, PRIMARY KEY(id,revision))""")
+                        execSQL("CREATE INDEX period ON episodes(saved)")
+                        execSQL("CREATE INDEX categoryTime ON episodes(category,saved)")
+                        execSQL("CREATE INDEX aircraft ON episodes(session,track,saved)")
+                    } else {
+                        execSQL("""CREATE TABLE points(session TEXT, track TEXT, time INTEGER, lat REAL,
+                            lon REAL, baro REAL, geo REAL, saved INTEGER, PRIMARY KEY(session,track,time))""")
+                        execSQL("CREATE INDEX oldest ON points(saved)")
+                    }
+                    version = 1
+                }
+            }
+            check(database.version == 1)
+            if (name == "events") database.execSQL("UPDATE episodes SET status='INTERRUPTED' WHERE status IN ('ACTIVE','DATA_LOST')")
+            database
+        } catch (e: Exception) {
+            database.close()
+            throw e
+        }
+    }
+
+    private inline fun SQLiteDatabase.transaction(block: SQLiteDatabase.() -> Unit) {
+        beginTransaction()
+        try {
+            block()
+            setTransactionSuccessful()
+        } finally { endTransaction() }
+    }
+
+    val bytes get() = listOf("", "-wal", "-shm", "-journal").sumOf { dir.resolve("tracks.db$it").length() }
+
+    fun save(owner: Journal, delta: Delta, saved: Long) {
+        if (!owner.persistent) return
+        require(delta.entries.all { it.mode == owner.mode && it.session == owner.session && it.source == owner.source })
+        if (delta.entries.isNotEmpty() || delta.promotions.isNotEmpty()) db("events").transaction {
+            for ((old,new) in delta.promotions)
+                execSQL("UPDATE episodes SET track=? WHERE session=? AND track=?",arrayOf(new,owner.session,old))
+            for (row in delta.entries) {
+                val a = row.aircraft
+                val label = listOfNotNull(a?.flight?.callsign,a?.identity?.registration,a?.identity?.aircraftType,
+                    a?.identity?.icao24).joinToString(" ").take(128)
+                execSQL("INSERT OR REPLACE INTO episodes VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    arrayOf<Any?>(row.id,row.session,row.mode.name,row.source,row.track,row.topic.name,row.reason,
+                        row.status,row.start.toEpochMilli(),row.updated.toEpochMilli(),label,
+                        a?.position?.barometricAltitudeMeters,a?.position?.geometricAltitudeMeters,saved,row.revision))
+            }
+        }
+        if (delta.fixes.isEmpty() && delta.promotions.isEmpty()) return
+        val history = db("tracks")
+        if (bytes > limit) {
+            trim(history)
+            check(bytes <= limit)
+        }
+        history.transaction {
+            for ((old,new) in delta.promotions) {
+                execSQL("UPDATE OR IGNORE points SET track=? WHERE session=? AND track=?",arrayOf(new,owner.session,old))
+                execSQL("DELETE FROM points WHERE session=? AND track=?",arrayOf(owner.session,old))
+            }
+            for ((track,p) in delta.fixes) execSQL("INSERT OR IGNORE INTO points VALUES(?,?,?,?,?,?,?,?)",
+                arrayOf<Any?>(owner.session,track,requireNotNull(p.updatedAt).toEpochMilli(),p.latitude,p.longitude,
+                    p.barometricAltitudeMeters,p.geometricAltitudeMeters,saved))
+        }
+        trim(history)
+    }
+
+    private fun trim(history: SQLiteDatabase) {
+        if (bytes > limit) history.execSQL("DELETE FROM points WHERE rowid IN (SELECT rowid FROM points ORDER BY saved,rowid LIMIT 512)")
+    }
+
+    fun prune(now: Long, retention: Duration) {
+        val events = db("events")
+        for (system in listOf(true,false)) {
+            val condition = if (system) "category='SYSTEM'" else "category!='SYSTEM'"
+            val cutoff = now - Duration.ofDays(if (system) 7 else 90).toMillis()
+            events.execSQL("DELETE FROM episodes WHERE rowid IN (SELECT rowid FROM episodes WHERE $condition AND saved<=? ORDER BY saved LIMIT 512)",arrayOf(cutoff))
+        }
+        val history = db("tracks")
+        history.execSQL("DELETE FROM points WHERE rowid IN (SELECT rowid FROM points WHERE saved<=? ORDER BY saved LIMIT 512)",
+            arrayOf<Any?>(now - retention.toMillis()))
+        trim(history)
+    }
+
+    fun list(since: Long, topic: Topic?, track: String? = null): Pair<Int,List<Record>> {
+        val args = mutableListOf(since.toString())
+        var clause = "saved>=?"
+        if (topic != null) { clause += " AND category=?"; args += topic.name }
+        if (track != null) { clause += " AND track=?"; args += track }
+        val database = db("events")
+        val count = database.rawQuery("SELECT count(DISTINCT id) FROM episodes WHERE $clause",args.toTypedArray())
+            .use { it.moveToFirst(); it.getInt(0) }
+        return count to database.rawQuery("SELECT * FROM episodes WHERE $clause ORDER BY saved DESC,rowid DESC LIMIT 200",
+            args.toTypedArray()).use { c -> buildList {
+            while (c.moveToNext()) add(Record(c.getString(0),c.getString(1),c.getString(2),c.getString(3),
+                c.getString(4),c.getString(5),c.getString(6),c.getString(7),c.getLong(8),c.getLong(9),
+                c.getString(10),if (c.isNull(11)) null else c.getDouble(11),if (c.isNull(12)) null else c.getDouble(12)))
+        } }
+    }
+
+    fun history(session: String, track: String, since: Long) = db("tracks").rawQuery(
+        "SELECT * FROM points WHERE session=? AND track=? AND saved>? ORDER BY time DESC LIMIT 500",
+        arrayOf(session,track,since.toString())).use { c -> buildList {
+        while (c.moveToNext()) add(Sample(session,c.getLong(2),c.getDouble(3),c.getDouble(4),
+            if (c.isNull(5)) null else c.getDouble(5),if (c.isNull(6)) null else c.getDouble(6)))
+    } }
+
+    override fun close() { files.values.forEach { it.close() }; files.clear() }
+}

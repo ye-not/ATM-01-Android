@@ -57,6 +57,7 @@ class MainScreenViewModel internal constructor(
     internal val providers: LiveProviders? = null,
     private val book: PlaceBook? = null,
     private val locator: LocationInput? = null,
+    eventContext: android.content.Context? = null,
     readRecording: (suspend (BuiltInRecording) -> ReplayRecording)? = null
 ) : ViewModel() {
 
@@ -78,12 +79,13 @@ class MainScreenViewModel internal constructor(
 
     private val dispatcher: CommandDispatcher = DefaultCommandDispatcher(listOf(RadarCommandHandler()))
     private val radarStateMutex = Mutex()
+    internal val events = eventContext?.let { com.yenot.atm01.data.EventDesk(it,viewModelScope,settings) }
     private val sources = readRecording?.let { loader ->
         val queries = state.map {
             val center = it.radar.navigation.center
             AircraftQuery(center.latitudeDegrees, center.longitudeDegrees, it.radar.rangeMeters)
         }.distinctUntilChanged()
-        InstrumentSources(viewModelScope, loader, { state.value.radar.navigation.reference }, liveEntry, queries, providers) { frame ->
+        InstrumentSources(viewModelScope, loader, { state.value.radar.navigation.reference }, liveEntry, queries, providers, events) { frame ->
             radarStateMutex.withLock {
                 val current = mutableState.value
                 val radar = current.radar.withAirspace(frame.airspace)
@@ -425,6 +427,14 @@ class MainScreenViewModel internal constructor(
         override fun supports(command: ControlCommand): Boolean = command is ControlCommand.Radar
 
         override suspend fun execute(request: CommandRequest): CommandResult = when (val command = request.command) {
+            is ControlCommand.Radar.Events -> {
+                events?.panel?.value = command.panel
+                CommandResult.Executed
+            }
+            is ControlCommand.Radar.EventPreferences -> {
+                if (events?.save(command.value) == true) CommandResult.Executed
+                else CommandResult.Rejected("Event settings unavailable")
+            }
             ControlCommand.Radar.CycleDataTagMode -> updateRadarPreferences {
                 val modes = ControlCommand.DataTagMode.entries
                 copy(dataTagMode = modes[(dataTagMode.ordinal + 1) % modes.size])

@@ -27,6 +27,12 @@ class ReplaySession(
     private val worker: CoroutineDispatcher = Dispatchers.Default,
     private val nanoTime: () -> Long = System::nanoTime
 ) {
+    var bindEvents: ((AircraftTracker, Boolean) -> Unit)? = null
+        set(value) {
+            field = value
+            value?.invoke(run.tracker, false)
+        }
+
     private val commands = Mutex()
     private var speed = 1.0
 
@@ -98,6 +104,7 @@ class ReplaySession(
             next.tracker.advanceTime()
         }
         run = next
+        bindEvents?.invoke(next.tracker, true)
         mutableSnapshots.value = next.tracker.snapshots.value
     }
 

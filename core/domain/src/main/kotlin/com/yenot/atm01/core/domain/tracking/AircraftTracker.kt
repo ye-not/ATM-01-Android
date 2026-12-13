@@ -47,6 +47,9 @@ class AircraftTracker(
     private val state = MutableStateFlow(AirspaceSnapshot(status = DataSourceStatus(sourceId)))
     val snapshots = state.asStateFlow()
 
+    /** Installed by the session owner before collection. Never perform I/O in this callback. */
+    @Volatile var onPublished: ((AirspaceSnapshot, Instant) -> Unit)? = null
+
     /**
      * The caller owns cancellation and can supply one shared tick stream. Cancelling leaves the last
      * published snapshot intact. A new query can be collected once the previous collection has stopped.
@@ -311,6 +314,10 @@ class AircraftTracker(
         if (trails !== previous.history || status != previous.status || query != previous.lastSuccessfulQuery ||
             reportedCount != previous.reportedCount || tracks != previous.targets ||
             emergencies.retained != previous.emergencies
-        ) state.value = AirspaceSnapshot(status, query, reportedCount, tracks, trails, emergencies.retained, emergencies.closed)
+        ) {
+            val next = AirspaceSnapshot(status, query, reportedCount, tracks, trails, emergencies.retained, emergencies.closed)
+            state.value = next
+            onPublished?.invoke(next, now)
+        }
     }
 }
