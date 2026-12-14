@@ -27,6 +27,10 @@ fun interface TileSource {
 interface TileCache {
     fun read(key: TileKey, now: Long): ByteArray?
     fun write(key: TileKey, bytes: ByteArray, expires: Long)
+    val generation: Long get() = 0
+    fun commit(expected: Long, key: TileKey, bytes: ByteArray) {
+        if (generation == expected) write(key,bytes,Long.MAX_VALUE)
+    }
     fun clear()
 }
 
@@ -44,11 +48,35 @@ class MapTiles(
     private val freshness: Duration = Duration.ofDays(30),
     private val now: () -> Long = System::currentTimeMillis,
     val coverage: MapBounds? = null,
-    val openFreeMap: Boolean = false
+    val openFreeMap: Boolean = false,
+    val resolve: (suspend (Boolean) -> MapTiles?)? = null,
+    val offline: Boolean = false
 ) {
-    private val permits = Semaphore(4)
+    private val permits = sharedRequests
+    companion object { val sharedRequests = Semaphore(4) }
+    private data class Pending(val key: TileKey, val data: ByteArray, val generation: Long)
+    private val pending = java.util.IdentityHashMap<List<MapFeature>,Pending>()
 
-    init { require(!openFreeMap || cache == null && demo == null) }
+    @Synchronized private fun stage(data: List<MapFeature>, key: TileKey, bytes: ByteArray, generation: Long) {
+        if (data.isEmpty()) return
+        pending.entries.removeAll { it.value.key == key }
+        if (pending.size < 24 && pending.values.sumOf { it.data.size } + bytes.size <= 8*1024*1024)
+            pending[data] = Pending(key,bytes,generation)
+    }
+
+    @Synchronized fun discardPending() { pending.clear() }
+
+    suspend fun presented(data: List<MapFeature>) {
+        val item = synchronized(this) { pending.remove(data) } ?: return
+        withContext(Dispatchers.IO) {
+            currentCoroutineContext().ensureActive()
+            try { cache?.commit(item.generation,item.key,item.data) }
+            catch (_: IOException) { status = status.copy(state = "CACHE WRITE ERROR") }
+        }
+    }
+
+
+    init { require(!openFreeMap || demo == null && (cache == null || revision.matches(Regex("[0-9]{8}_[0-9]{6}_pt")))) }
 
     private val http = transport as? HttpsTiles
     val retryInMs get() = http?.retryInMs ?: 0L
@@ -57,6 +85,7 @@ class MapTiles(
     var status: TileStatus
         get() = progress.value.copy(requests = http?.activeRequests ?: 0)
         private set(value) { progress.value = value }
+    fun report(layer: TileStatus) { status = layer }
     private var active: Any? = null
 
     // A window owns only visible tile jobs. Common jobs survive CENTER changes.
@@ -69,6 +98,8 @@ class MapTiles(
             val ready = visible.values.filter { it.isNotEmpty() }
             status = TileStatus(when {
                 retryInMs > 0 -> http?.reason ?: "BACKOFF"
+                ready.isNotEmpty() && errors.isNotEmpty() -> "PARTIAL"
+                ready.isNotEmpty() && offline -> "OFFLINE CACHE"
                 ready.isNotEmpty() -> "READY"
                 visible.size < jobs.size -> "LOADING"
                 errors.isNotEmpty() -> "READ ERROR"
@@ -80,7 +111,7 @@ class MapTiles(
             val keys = view.visibleTiles(MapProfile.NAV,zooms).toSet()
             for (tile in jobs.keys - keys) {
                 jobs.remove(tile)?.cancel()
-                visible.remove(tile)
+                visible.remove(tile)?.let { synchronized(this@MapTiles) { pending.remove(it) } }
                 expires.remove(tile)
                 errors.remove(tile)
             }
@@ -149,9 +180,11 @@ class MapTiles(
 
     private suspend fun readTile(tile: XyzTile, expires: (Long) -> Unit = {}, failed: () -> Unit): List<MapFeature> {
         val key = TileKey(source, revision, tile)
+        val epoch = cache?.generation ?: 0L
         val saved = try { cache?.read(key, now()) } catch (_: IOException) { failed(); null }
-        if (saved != null) MvtDecoder.decode(tile, saved)?.let { return it } ?: failed()
+        if (saved != null) MvtDecoder.decode(tile, saved, openMapTiles = openFreeMap)?.let { return it } ?: failed()
         currentCoroutineContext().ensureActive()
+        if (offline) { failed(); return emptyList() }
         val response = try { transport.fetch(tile) } catch (_: IOException) { failed(); null }
         if (response == null && retryInMs > 0) return emptyList()
         if (response != null) {
@@ -162,7 +195,8 @@ class MapTiles(
                     expires(now() + age.toMillis())
                     currentCoroutineContext().ensureActive()
                     try {
-                        cache?.write(key, response.bytes, now() + age.toMillis())
+                        if (openFreeMap && cache != null) stage(decoded,key,response.bytes,epoch)
+                        else cache?.write(key, response.bytes, now() + age.toMillis())
                     } catch (_: IOException) {
                         failed()
                         // A read-only or full cache must not suppress a valid response.

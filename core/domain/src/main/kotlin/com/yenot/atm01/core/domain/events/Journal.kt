@@ -28,7 +28,7 @@ data class Rule(val field: MatchField, val values: Set<String>, val name: String
     }?.trim()?.uppercase() in values
 
     companion object {
-        val groups = listOf("Heavy transport","Special cargo","Rare passenger","Historic","Experimental","Government","Military")
+        val groups = listOf("Heavy transport","Special cargo","Rare passenger","Historic","Experimental","Government","Military","Passenger")
     }
 }
 

@@ -58,6 +58,7 @@ private val standby = LiveDiagnostics(standbyProviders.map {
 internal data class SourceControlsState(
     val live: LiveDiagnostics = standby,
     val provider: ProviderSetting? = null,
+    val startup: String = "",
     val liveButton: String? = null,
     val syntheticLive: Boolean = false,
     val type: DataSourceType? = null,

@@ -120,7 +120,7 @@ class PlacesTest {
     }
 
     @Test fun manualHomeAndFollow() {
-        val intent = Intent(context,RadarTestActivity::class.java).putExtra("scenario","map")
+        val intent = Intent(context,RadarTestActivity::class.java).putExtra("scenario","map").putExtra("placeBook",true)
         ActivityScenario.launch<RadarTestActivity>(intent).use { activity ->
             lateinit var vm: MainScreenViewModel
             activity.onActivity { vm = ViewModelProvider(it)[MainScreenViewModel::class.java] }

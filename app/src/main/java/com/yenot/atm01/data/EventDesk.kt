@@ -58,9 +58,30 @@ internal class EventDesk(private val context: Context, private val scope: Corout
     val banner = MutableStateFlow<Entry?>(null)
     val current = MutableStateFlow<Journal?>(null)
     val live = MutableStateFlow<List<Entry>>(emptyList())
+    val counts = MutableStateFlow<Map<String,Int>>(emptyMap())
+    val seen = MutableStateFlow<Map<String,Int>>(emptyMap())
+    private val hidden = mutableSetOf<String>()
+
+    fun mark(row: Record) {
+        if (row.mode == "LIVE") {
+            seen.update { it + (row.id to maxOf(row.revision,it[row.id] ?: -1)) }
+        } else enqueue { db.read(row.id,row.revision); counts.value = db.unread() }
+    }
+
+    fun clear(mode: String, topic: Topic?) {
+        if (mode == "LIVE") synchronized(this) {
+            val remove = live.value.filter { topic == null || it.topic == topic }
+            hidden += remove.filter { it.status == "ACTIVE" || it.status == "DATA_LOST" }.map { it.id }
+            live.value = live.value - remove.toSet()
+        } else enqueue { db.clear(mode,topic); counts.value = db.unread() }
+    }
+
     private val db = EventStore(context.noBackupFilesDir)
     private val lock = Mutex()
-    private val writes = Channel<Pair<Journal, Delta>>(16)
+    private val writes = Channel<() -> Unit>(16)
+    private fun enqueue(action: () -> Unit) {
+        if (!writes.trySend(action).isSuccess) incident("EVENT QUEUE FULL · GAP")
+    }
     @Volatile var foreground = false
     private var scenarioHigh = Instant.MIN
     private var silentThrough = Instant.MIN
@@ -72,7 +93,8 @@ internal class EventDesk(private val context: Context, private val scope: Corout
         fault.value = reason
         val owner = current.value ?: return
         if (!incidents.add(reason) || !owner.persistent) return
-        writes.trySend(owner to owner.information(last,reason))
+        val delta = owner.information(last,reason)
+        writes.trySend { db.save(owner,delta,System.currentTimeMillis()); counts.value = db.unread() }
     }
     val retention get() = settings.value?.historyRetention ?: Duration.ofDays(7)
     private suspend fun guarded(code: () -> Unit) {
@@ -85,13 +107,13 @@ internal class EventDesk(private val context: Context, private val scope: Corout
             try { options.value = EventPreferences.read(context) }
             catch (_: Exception) { fault.value = "EVENT SETTINGS UNAVAILABLE" }
             try {
-                for ((owner,delta) in writes) guarded { db.save(owner,delta,System.currentTimeMillis()) }
+                for (write in writes) guarded(write)
             } finally { withContext(NonCancellable) { lock.withLock { db.close() } } }
         }
         scope.launch(Dispatchers.IO) {
             settings.filterNotNull().first()
             while (isActive) {
-                guarded { db.prune(System.currentTimeMillis(), retention) }
+                guarded { db.prune(System.currentTimeMillis(), retention); counts.value = db.unread() }
                 delay(60000)
             }
         }
@@ -147,6 +169,8 @@ internal class EventDesk(private val context: Context, private val scope: Corout
         current.value = null
         frame.value = null
         live.value = emptyList()
+        hidden.clear()
+        seen.value = emptyMap()
         notice?.cancel()
         banner.value = null
     }
@@ -154,9 +178,16 @@ internal class EventDesk(private val context: Context, private val scope: Corout
     private fun publish(owner: Journal, delta: Delta, quiet: Boolean) {
         if (delta.entries.isEmpty() && delta.fixes.isEmpty() && delta.promotions.isEmpty()) return
         if (owner.persistent) {
-            if (!writes.trySend(owner to delta).isSuccess) incident("EVENT QUEUE FULL · GAP")
+            enqueue {
+                db.save(owner,delta,System.currentTimeMillis())
+                if (delta.entries.isNotEmpty()) counts.value = db.unread()
+            }
         } else if (delta.entries.isNotEmpty()) {
-            live.value = (delta.entries.asReversed() + live.value).distinctBy { it.id to it.revision }.take(200)
+            live.value = (delta.entries.asReversed().filterNot { it.id in hidden } + live.value).distinctBy { it.id to it.revision }.take(200)
+        }
+        if (!owner.persistent) {
+            for (row in delta.entries) if (row.status !in listOf("ACTIVE","DATA_LOST","CHANGED")) hidden.remove(row.id)
+            if (seen.value.isNotEmpty()) seen.update { it.filterKeys(live.value.map { e -> e.id }.toSet()::contains) }
         }
         if (quiet) return
         val alert = delta.alerts.minByOrNull { it.topic.ordinal }

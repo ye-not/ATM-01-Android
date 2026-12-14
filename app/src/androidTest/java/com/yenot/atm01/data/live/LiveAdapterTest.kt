@@ -32,6 +32,17 @@ class LiveAdapterTest {
     private suspend fun LiveAdapter.snapshot() =
         (observeAircraft(query).single() as DataSourceEvent.Snapshot).data
 
+    @Test fun rawMessageTypeIsNotAnAircraftType() = runBlocking {
+        suspend fun symbol(body: String): com.yenot.atm01.core.domain.radar.AircraftSymbol {
+            val identity = adapter(Provider.AdsbFi,payload(body)).snapshot().aircraft.single().identity
+            return com.yenot.atm01.core.domain.radar.AircraftSymbol.classify(identity.aircraftType,identity.category)
+        }
+        assertEquals("MEDIUM",symbol(row).name)
+        val missing = row.replace(""""t":"A320",""","")
+        assertEquals("UNKNOWN",symbol(missing).name)
+        assertEquals("HELICOPTER",symbol(row.replace(""""t":"A320"""",""""category":"A7"""")).name)
+    }
+
     @Test
     fun fiNormalizesUnitsIdentityAndTimes() = runBlocking {
         val fix = adapter(Provider.AdsbFi, payload(row)) { url, auth ->

@@ -119,6 +119,19 @@ class RadarFollowTest {
             listOf(placement), listOf(mark, other), 18f))
     }
 
+    @Test fun changingSelectionCancelsApproach() = runBlocking {
+        val model = model()
+        model.updateAirspace(AirspaceSnapshot(targets = mapOf(key to track(),canonical to track(39.0))))
+        model.send(Radar.SelectTrack(key))
+        model.send(Radar.ToggleFollow)
+        model.send(Radar.SelectTrack(canonical))
+        val center = model.radar.navigation.center
+        kotlinx.coroutines.delay(480)
+        assertFalse(model.radar.followEnabled)
+        assertEquals(canonical,model.radar.selectedTrackKey)
+        assertEquals(center,model.radar.navigation.center)
+    }
+
     private fun model() = MainScreenViewModel(MainScreenState(radar = RadarUiState(airspace = snapshot(key, track()))))
     private fun track(longitude: Double = 38.0): TrackedAircraft {
         val aircraft = Aircraft(AircraftIdentity("one"), AircraftPosition(56.0, longitude, updatedAt = now),

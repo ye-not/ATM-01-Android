@@ -41,6 +41,13 @@ internal val LocalEventDesk = staticCompositionLocalOf<EventDesk?> { null }
     val desk = LocalEventDesk.current ?: return
     val send = LocalEventActions.current ?: return
     val alert = if (label == "EVENTS") desk.banner.collectAsState().value else null
+    if (label == "EVENTS") {
+        val seen by desk.seen.collectAsState()
+        val live = desk.live.collectAsState().value.filter { (seen[it.id] ?: -1) < it.revision }.distinctBy { it.id }.size
+        val counts by desk.counts.collectAsState()
+        val synthetic = counts.values.sum()
+        if (live + synthetic > 0) Text("NEW · LIVE $live · SIM/RPL $synthetic",color = AtmColors.Caution, style = com.yenot.atm01.core.designsystem.theme.AtmTypography.InstrumentLabel)
+    }
     val fault = desk.fault.collectAsState().value
     TextButton(onClick = { send(Radar.Events(label)) },contentPadding = PaddingValues(horizontal = 6.dp)) {
         Text(when {
@@ -96,6 +103,7 @@ private fun Entry.record() = Record(id,session,mode.name,source,track,topic.name
 
 @Composable private fun Events(desk: EventDesk, settings: InstrumentSettings, key: String?,
                                radar: RadarUiState, session: String?, send: (Radar) -> Unit) {
+    val storageError by desk.fault.collectAsState()
     var topic by remember { mutableStateOf<Topic?>(null) }
     var period by remember { mutableIntStateOf(0) }
     var selected by remember { mutableStateOf<Record?>(null) }
@@ -103,6 +111,18 @@ private fun Entry.record() = Record(id,session,mode.name,source,track,topic.name
     var total by remember { mutableIntStateOf(0) }
     var rows by remember { mutableStateOf(emptyList<Record>()) }
     var page by remember(topic,period,one) { mutableIntStateOf(0) }
+    var confirm by remember { mutableStateOf(false) }
+    var mode by remember { mutableStateOf("SIMULATOR") }
+    val modes = listOf("SIMULATOR","REPLAY","LIVE")
+    if (confirm) AlertDialog(onDismissRequest = { confirm = false },
+        title = { Text("Clear all periods · ${topic?.name ?: "ALL"}?") },
+        text = { TextButton(onClick = { mode = modes[(modes.indexOf(mode)+1)%3] }) {
+            Text("MODE · $mode · events only, keep tracks")
+        } },
+        confirmButton = { TextButton(onClick = {
+            desk.clear(mode,topic); selected = null; confirm = false; page = 0
+        }) { Text("CLEAR $mode") } },
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text("CANCEL") } })
     var more by remember { mutableStateOf(false) }
     LaunchedEffect(topic,period,one,page) {
         while (true) {
@@ -115,7 +135,7 @@ private fun Entry.record() = Record(id,session,mode.name,source,track,topic.name
             }
             val saved = desk.rows(since.toEpochMilli(),topic,key.takeIf { one },page*200)
             val active = desk.live.value.filter { (topic == null || it.topic == topic) &&
-                (!one || key == it.track) && it.updated >= since }.map { it.record() }
+                (!one || key == it.track) && it.updated >= since }.map { it.record().copy(unread = (desk.seen.value[it.id] ?: -1) < it.revision) }
             more = saved.second.size > 200
             rows = (if (page == 0) active else emptyList()) + saved.second.take(200)
             selected = selected?.let { old -> rows.firstOrNull { it.id == old.id && it.revision == old.revision } }
@@ -135,21 +155,22 @@ private fun Entry.record() = Record(id,session,mode.name,source,track,topic.name
         }
     }
     Row {
+        TextButton(onClick = { confirm = true }) { Text("CLEAR HISTORY") }
         Text("$total episodes · page ${page+1} · period by save time · scenario times UTC")
         if (page > 0) TextButton(onClick = { page--; selected = null }) { Text("NEWER EVENTS") }
         if (more) TextButton(onClick = { page++; selected = null }) { Text("OLDER EVENTS") }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         LazyColumn(Modifier.weight(1f)) {
-            if (rows.isEmpty()) item { Text("No matching events") }
+            if (rows.isEmpty()) item { Text(if (storageError.isBlank()) "No matching events" else "Archive unavailable or incomplete") }
             items(rows) { r ->
-                Column(Modifier.fillMaxWidth().clickable { selected = r }.padding(9.dp)) {
+                Column(Modifier.fillMaxWidth().clickable { selected = r; desk.mark(r) }.padding(9.dp)) {
                     Text("${r.category}   ${r.reason}   ${r.label}", color = when (r.category) {
                         "EMERGENCY" -> AtmColors.Warning
                         "SYSTEM" -> AtmColors.TextSecondary
                         else -> AtmColors.Caution
                     })
-                    Text("${r.mode}   ${utc(r.updated)}   ${r.status}")
+                    Text((if (r.unread) "NEW · " else "") + "${r.mode}   ${utc(r.updated)}   ${r.status}")
                     HorizontalDivider()
                 }
             }
@@ -258,7 +279,9 @@ private fun eventHeight(baro: Double?, geo: Double?, unit: AltitudeUnit): String
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(if (edit == null) "ADD $tab" else "EDIT $tab", color = AtmColors.Primary)
             if (special) {
-                Text("Factory matches literal family names only. Variant codes unverified.")
+                Text("Factory · Ил-76 · exact names only")
+                if (codes.any { code -> code.isNotBlank() && types.none { code in it.codes } })
+                    Text("Unknown type · verify designator before saving",color = AtmColors.Caution)
                 OutlinedButton(onClick = { group = Rule.groups[(Rule.groups.indexOf(group)+1)%Rule.groups.size] }) {
                     Text("Category · $group")
                 }
@@ -276,8 +299,33 @@ private fun eventHeight(baro: Double?, geo: Double?, unit: AltitudeUnit): String
             }
             if (special) OutlinedButton(onClick = { reset = true }) { Text("RESTORE FACTORY LIST") }
         }
+        var query by remember(tab) { mutableStateOf("") }
+        var activeOnly by remember(tab) { mutableStateOf(false) }
+        var byGroup by remember(tab) { mutableStateOf(false) }
+        val enabled = options.rules.filter { it.topic == Topic.SPECIAL && it.enabled }.flatMap { it.values }.toSet()
         LazyColumn(Modifier.weight(1f)) {
-            items(options.rules.filter { it.topic.name == tab }) { r ->
+            if (special) {
+                item {
+                    OutlinedTextField(query,{ query = it.take(64) },label = { Text("Maker / model / type") },singleLine = true)
+                    Row {
+                        TextButton(onClick = { activeOnly = !activeOnly }) { Text(if (activeOnly) "SELECTED" else "ALL TYPES") }
+                        TextButton(onClick = { byGroup = !byGroup }) { Text(if (byGroup) "CATEGORY" else "MAKER") }
+                    }
+                }
+                items(types.filter { it.matches(query) && (!activeOnly || it.codes.any(enabled::contains)) }
+                    .sortedBy { if (byGroup) it.group else it.maker }, key = { it.id }) { family ->
+                    val all = family.codes.all(enabled::contains)
+                    TextButton(onClick = { save(options.select(family,family.codes,!all)) }) {
+                        Text((if (all) "✓ " else "+ ") + family.maker + " " + family.model + " · " + family.group)
+                    }
+                    Row { for (code in family.codes) TextButton(onClick = {
+                        save(options.select(family,setOf(code),code !in enabled))
+                    }) { Text(if (code in enabled) "✓ $code" else code) } }
+                }
+                item { Text("CUSTOM / ACTIVE RULES") }
+            }
+            items(options.rules.filter { it.topic.name == tab && (!activeOnly || it.enabled) &&
+                (it.name.contains(query,true) || it.values.any { code -> code.contains(query,true) }) }) { r ->
                 Text("${r.name} · ${r.group ?: r.field.name} · ${r.values.joinToString()}")
                 Row {
                     TextButton(onClick = { edit = r }) { Text("EDIT") }
@@ -292,7 +340,7 @@ private fun eventHeight(baro: Double?, geo: Double?, unit: AltitudeUnit): String
     }
     if (reset) AlertDialog(onDismissRequest = { reset = false },
         title = { Text("Replace SPECIAL list?") },
-        text = { Text("Watchlist and recorded events are kept.") },
+        text = { Text("All custom SPECIAL rules will be removed. Watchlist and recorded events are kept.") },
         confirmButton = { TextButton(onClick = {
             save(options.copy(rules = options.rules.filter { it.topic == Topic.WATCHLIST } + EventOptions.factory))
             reset = false

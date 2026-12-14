@@ -21,13 +21,13 @@ internal fun MapSettings(draft: SettingsDraft, enabled: Boolean, edit: ((Setting
     var confirm by remember { mutableStateOf(false) }
     val usage by produceState("CHECKING…", draft.values.cacheMiB) {
         value = withContext(Dispatchers.IO) {
-            try { "${MapProvider.cache(context).usage()} bytes" }
+            try { "${MapProvider.cache(context).physical()} bytes" }
             catch (_: java.io.IOException) { "UNAVAILABLE" }
         }
     }
     Section("MAPS  /  ONLINE") {
-        Text("OpenFreeMap  ·  © OpenMapTiles  ·  Internet required", color = AtmColors.Primary)
-        Text("DISK CACHE — DISABLED  ·  provider policy pending")
+        Text("OpenFreeMap  ·  © OpenMapTiles  ·  Visible tiles only", color = AtmColors.Primary)
+        Text("DISK CACHE · ${MapProvider.planet.version}")
         Text("© OpenStreetMap contributors   ·   ODbL 1.0   ·   openstreetmap.org/copyright")
         Text("Global aviation catalog   ·   OurAirports   ·   Public Domain   ·   2026-12-13")
         HorizontalDivider(color = AtmColors.Border)
@@ -35,7 +35,7 @@ internal fun MapSettings(draft: SettingsDraft, enabled: Boolean, edit: ((Setting
             { if (it < 1024) "$it MiB" else "${it/1024} GiB" }) { size ->
             edit { it.copy(values = it.values.copy(cacheMiB = size)) }
         }
-        Text("Accounted usage   ·   $usage     /     Size setting inactive for OpenFreeMap")
+        Text("Physical size · $usage")
         OutlinedButton(onClick = { confirm = true }, enabled = enabled && !draft.clearCache) {
             Text(if (draft.clearCache) "CLEAR ON APPLY" else "CLEAR CACHE")
         }

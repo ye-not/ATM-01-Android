@@ -19,7 +19,10 @@ internal fun interface AircraftHttp {
 internal class AircraftHttps(
     private val connectMs: Int = 5000,
     private val readMs: Int = 10000,
-    private val open: (URL) -> HttpsURLConnection = { it.openConnection() as HttpsURLConnection }
+    private val open: (URL) -> HttpsURLConnection = {
+        if (com.yenot.atm01.blockExternalTransport()) throw IOException("Isolated transport")
+        it.openConnection() as HttpsURLConnection
+    }
 ) : AircraftHttp {
     init {
         require(connectMs > 0 && readMs > 0)

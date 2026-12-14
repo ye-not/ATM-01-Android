@@ -140,7 +140,7 @@ class RadarTestActivity : MainActivity() {
             scenarioSettings(),
             tracker.snapshots,
             (tracker::motionTime).takeIf { moving },
-            book = if (scenario in setOf("vko","map")) com.yenot.atm01.data.PlaceBook.at(
+            book = if (scenario == "vko" || intent.getBooleanExtra("placeBook",false)) com.yenot.atm01.data.PlaceBook.at(
                 noBackupFilesDir.resolve("test-places.preferences_pb")) else null,
             locator = if (scenario == "vko") object : com.yenot.atm01.data.LocationInput {
                 override fun problem(): String? = null
@@ -370,7 +370,7 @@ internal class SyntheticRadarSource(private val scenario: String) : AircraftData
 
     private fun emergencyCode(index: Int): String? = listOf("7500", "7600", "7700").getOrNull(index)
 
-    private fun categories(): List<Aircraft> = AircraftSymbol.entries.mapIndexed { index, symbol ->
+    private fun categories(): List<Aircraft> = listOf(AircraftSymbol.AIRPLANE, AircraftSymbol.HELICOPTER, AircraftSymbol.GLIDER, AircraftSymbol.GROUND_VEHICLE, AircraftSymbol.UAV, AircraftSymbol.UNKNOWN).mapIndexed { index, symbol ->
         aircraft(index, symbol, (index % 3 - 1) * 0.62, if (index < 3) 0.43 else -0.31, 0, index % 3)
     } + listOf(
         aircraft(6, AircraftSymbol.AIRPLANE, 1.24, 0.20, 0),

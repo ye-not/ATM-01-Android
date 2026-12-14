@@ -128,6 +128,76 @@ class OperationalLiveTest {
         }
     }
 
+    @Test fun homeAndStopBeforeConnectivity() = runBlocking {
+        val provider = manager()
+        provider.apply(ProviderEdit(true, 20, token))
+        val repository = object : SettingsRepository {
+            override val snapshots = flowOf(SettingsSnapshot(InstrumentSettings(
+                mapProfile = com.yenot.atm01.core.domain.maps.MapProfile.OFF,
+                observationCenter = ObservationCenter(1.0,1.0)), true))
+            override suspend fun update(transform: (InstrumentSettings) -> InstrumentSettings) = error("unused")
+            override suspend fun resetToDefaults() = error("unused")
+        }
+        val point = GeoPoint(51.5,0.2)
+        val book = com.yenot.atm01.data.PlaceBook.at(directory.resolve("places.preferences_pb"))
+        book.save(com.yenot.atm01.data.SavedPlaces(com.yenot.atm01.data.Home(point,com.yenot.atm01.data.HomeKind.MANUAL)))
+        val model = withContext(Dispatchers.Main) {
+            MainScreenViewModel(MainScreenState(), repository, providers = provider, book = book, readRecording = { error("unused") })
+        }
+        try {
+            withTimeout(7000) {
+                model.startup.first { it == "WAIT NETWORK" }
+                assertEquals(point,model.state.value.radar.navigation.center)
+                assertEquals(point,model.state.value.radar.navigation.reference)
+                withContext(Dispatchers.Main) {
+                    model.controlSource(SourceAction.Stop)
+                    model.networkAvailable(true)
+                    model.foreground()
+                }
+                assertEquals("MANUAL",model.startup.value)
+                assertNull(model.sourceControls.value.type)
+                assertEquals(0,provider.state.value.used)
+            }
+        } finally { model.viewModelScope.cancel() }
+    }
+
+    @Test fun coldStartupWaitsForNetworkAndCannotRestartAfterStop() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val count = java.util.concurrent.atomic.AtomicInteger()
+        val provider = manager(AircraftHttp { _, _ ->
+            count.incrementAndGet()
+            started.complete(Unit)
+            awaitCancellation()
+        })
+        provider.apply(ProviderEdit(true, 20, token))
+        val repository = object : SettingsRepository {
+            override val snapshots = flowOf(SettingsSnapshot(InstrumentSettings(
+                observationCenter = ObservationCenter(1.0,1.0)), true))
+            override suspend fun update(transform: (InstrumentSettings) -> InstrumentSettings) = error("unused")
+            override suspend fun resetToDefaults() = error("unused")
+        }
+        val model = withContext(Dispatchers.Main) {
+            MainScreenViewModel(MainScreenState(), repository, providers = provider, readRecording = { error("unused") })
+        }
+        try {
+            withTimeout(7000) {
+                model.startup.first { it == "WAIT NETWORK" }
+                assertEquals(com.yenot.atm01.core.domain.radar.UUEE_REFERENCE,model.state.value.radar.navigation.center)
+                assertEquals(0,count.get())
+                withContext(Dispatchers.Main) { repeat(3) { model.networkAvailable(true) } }
+                started.await()
+                withContext(Dispatchers.Main) {
+                    model.controlSource(SourceAction.Stop)
+                    model.networkAvailable(false)
+                    model.networkAvailable(true)
+                }
+                model.sourceControls.first { it.type == null }
+                assertEquals(1,count.get())
+                assertEquals(1,provider.state.value.used)
+            }
+        } finally { model.viewModelScope.cancel() }
+    }
+
     @Test fun generalSettingsFailureCannotKeepDeletedKeyInUse() = runBlocking {
         val started = CompletableDeferred<Unit>()
         val cancelled = CompletableDeferred<Unit>()

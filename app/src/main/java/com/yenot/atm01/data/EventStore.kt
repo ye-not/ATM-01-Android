@@ -8,7 +8,7 @@ import java.time.Duration
 
 internal data class Record(val id: String, val session: String, val mode: String, val source: String,
     val track: String, val category: String, val reason: String, val status: String,
-    val start: Long, val updated: Long, val label: String, val baro: Double?, val geo: Double?, val revision: Int)
+    val start: Long, val updated: Long, val label: String, val baro: Double?, val geo: Double?, val revision: Int, val unread: Boolean = true)
 
 internal data class Sample(val session: String, val time: Long, val lat: Double, val lon: Double,
                            val baro: Double?, val geo: Double?)
@@ -39,7 +39,11 @@ internal class EventStore(private val dir: File, private val limit: Long = 256L 
                     version = 1
                 }
             }
-            check(database.version == 1)
+            if (name == "events" && database.version == 1) database.transaction {
+                execSQL("ALTER TABLE episodes ADD COLUMN unread INTEGER NOT NULL DEFAULT 0")
+                version = 2
+            }
+            check(database.version == if (name == "events") 2 else 1)
             if (name == "events") database.execSQL("UPDATE episodes SET status='INTERRUPTED' WHERE status IN ('ACTIVE','DATA_LOST')")
             database
         } catch (e: Exception) {
@@ -58,6 +62,29 @@ internal class EventStore(private val dir: File, private val limit: Long = 256L 
 
     val bytes get() = listOf("", "-wal", "-shm", "-journal").sumOf { dir.resolve("tracks.db$it").length() }
 
+    private val cleared = mutableSetOf<String>()
+
+    fun read(id: String, revision: Int) {
+        db("events").execSQL("UPDATE episodes SET unread=0 WHERE id=? AND revision<=?",arrayOf<Any>(id,revision))
+    }
+
+    fun unread(): Map<String,Int> = db("events").rawQuery(
+        "SELECT mode,count(DISTINCT id) FROM episodes WHERE unread=1 GROUP BY mode",null
+    ).use { c -> buildMap { while (c.moveToNext()) put(c.getString(0), c.getInt(1)) } }
+
+    fun clear(mode: String, topic: Topic?) {
+        require(mode in setOf("SIMULATOR","REPLAY"))
+        val filter = if (topic == null) "mode=?" else "mode=? AND category=?"
+        val args = listOfNotNull(mode,topic?.name).toTypedArray()
+        val active = mutableSetOf<String>()
+        db("events").transaction {
+            rawQuery("SELECT DISTINCT id FROM episodes WHERE ($filter) AND status IN ('ACTIVE','DATA_LOST')",args)
+                .use { while(it.moveToNext()) active += it.getString(0) }
+            delete("episodes",filter,args)
+        }
+        cleared += active
+    }
+
     fun save(owner: Journal, delta: Delta, saved: Long) {
         if (!owner.persistent) return
         require(delta.entries.all { it.mode == owner.mode && it.session == owner.session && it.source == owner.source })
@@ -69,13 +96,17 @@ internal class EventStore(private val dir: File, private val limit: Long = 256L 
             for ((old,new) in delta.promotions)
                 execSQL("UPDATE episodes SET track=? WHERE session=? AND track=?",arrayOf(new,owner.session,old))
             for (row in delta.entries) {
+                if (row.id in cleared) {
+                    if (row.status !in listOf("ACTIVE","DATA_LOST","CHANGED")) cleared.remove(row.id)
+                    continue
+                }
                 val a = row.aircraft
                 val label = listOfNotNull(a?.flight?.callsign,a?.identity?.registration,a?.identity?.aircraftType,
                     a?.identity?.icao24).joinToString(" ").take(128)
-                execSQL("INSERT OR REPLACE INTO episodes VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                execSQL("INSERT OR REPLACE INTO episodes VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,COALESCE((SELECT unread FROM episodes WHERE id=? AND revision=?),1))",
                     arrayOf<Any?>(row.id,row.session,row.mode.name,row.source,row.track,row.topic.name,row.reason,
                         row.status,row.start.toEpochMilli(),row.updated.toEpochMilli(),label,
-                        a?.position?.barometricAltitudeMeters,a?.position?.geometricAltitudeMeters,saved,row.revision))
+                        a?.position?.barometricAltitudeMeters,a?.position?.geometricAltitudeMeters,saved,row.revision,row.id,row.revision))
             }
         }
         if (delta.fixes.isEmpty() && delta.promotions.isEmpty()) return
@@ -129,7 +160,7 @@ internal class EventStore(private val dir: File, private val limit: Long = 256L 
             args.toTypedArray()).use { c -> buildList {
             while (c.moveToNext()) add(Record(c.getString(0),c.getString(1),c.getString(2),c.getString(3),
                 c.getString(4),c.getString(5),c.getString(6),c.getString(7),c.getLong(8),c.getLong(9),
-                c.getString(10),if (c.isNull(11)) null else c.getDouble(11),if (c.isNull(12)) null else c.getDouble(12),c.getInt(14)))
+                c.getString(10),if (c.isNull(11)) null else c.getDouble(11),if (c.isNull(12)) null else c.getDouble(12),c.getInt(14),c.getInt(15)!=0))
         } }
     }
 

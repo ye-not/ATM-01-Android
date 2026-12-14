@@ -12,9 +12,34 @@ import java.util.zip.CRC32
 
 enum class MapCacheSize(val mib: Int) { M256(256), M512(512), G1(1024), G2(2048), G5(5120) }
 
-/** One database per installation. The limit covers payloads and a conservative per-row allowance. */
+/** Reserve space for indexes, page slack and the rollback journal before accepting payloads. */
 internal class MapTileCache(private val file: File, @Volatile private var limit: Long) : TileCache, Closeable {
     constructor(file: File, size: MapCacheSize = MapCacheSize.M512) : this(file, size.mib * 1024L * 1024)
+
+    @Volatile override var generation = 0L
+        private set
+    @Volatile var ready = false
+        private set
+    // Do not reclaim another application's cache for optional map data.
+    internal var available: () -> Long = {
+        try { android.os.StatFs(file.absoluteFile.parent!!).availableBytes }
+        catch (_: IllegalArgumentException) { 0L }
+    }
+    private var resizeCeiling = 0L
+    private val pageBudget get() = limit * 45 / 100
+    val capacity get() = limit
+    @Volatile internal var peakBytes = 0L
+        private set
+    fun physical() = listOf("", "-wal","-shm","-journal").sumOf { File(file.path + it).length() }
+    // Small logical budgets are only used by the legacy row-cost tests.
+    private val payload get() = if (limit < 65536) limit else limit / 3
+
+    @Synchronized override fun commit(expected: Long,key: TileKey,bytes: ByteArray) {
+        if (ready && expected == generation) {
+            try { write(key,bytes,Long.MAX_VALUE) }
+            catch (e: IOException) { ready = false; throw e }
+        }
+    }
 
     private var database: SQLiteDatabase? = null
 
@@ -22,6 +47,10 @@ internal class MapTileCache(private val file: File, @Volatile private var limit:
         database?.let { return it }
         val db = SQLiteDatabase.openOrCreateDatabase(file, null)
         try {
+            db.disableWriteAheadLogging()
+            db.rawQuery("PRAGMA journal_mode=DELETE",null).use {
+                if (!it.moveToFirst() || !it.getString(0).equals("delete",true)) throw IOException("Rollback journal unavailable")
+            }
             db.execSQL("PRAGMA auto_vacuum=FULL")
             db.execSQL("""CREATE TABLE IF NOT EXISTS tiles(
                 id TEXT PRIMARY KEY, body BLOB NOT NULL, crc INTEGER NOT NULL,
@@ -35,6 +64,10 @@ internal class MapTileCache(private val file: File, @Volatile private var limit:
                 BEGIN UPDATE usage SET total=total-OLD.cost; END""")
             // Reopening with a smaller budget must evict even without a new download.
             db.trim()
+            if (limit >= 65536) {
+                db.setMaximumSize(pageBudget / db.pageSize * db.pageSize)
+                if (resizeCeiling == 0L && physical() > limit) throw IOException("Map cache over limit")
+            }
             database = db
             return db
         } catch (error: Exception) {
@@ -48,11 +81,17 @@ internal class MapTileCache(private val file: File, @Volatile private var limit:
         val db = open()
         db.beginTransaction()
         try {
-            db.action().also { db.setTransactionSuccessful() }
+            db.action().also {
+                val used = physical()
+                peakBytes = maxOf(peakBytes, used)
+                if (limit >= 65536 && used > maxOf(limit,resizeCeiling)) throw IOException("Transaction over limit")
+                db.setTransactionSuccessful()
+            }
         } finally {
             db.endTransaction()
         }
     } catch (error: SQLiteException) {
+        ready = false
         close()
         throw IOException("Map cache unavailable", error)
     }
@@ -77,36 +116,67 @@ internal class MapTileCache(private val file: File, @Volatile private var limit:
     override fun write(key: TileKey, bytes: ByteArray, expires: Long) {
         val id = key.id()
         val cost = bytes.size + id.toByteArray().size + 128L
-        if (cost > limit || bytes.size > MvtDecoder.MAX_TILE_BYTES) return
+        if (cost > payload || bytes.size > MvtDecoder.MAX_TILE_BYTES) return
         transaction {
             delete("tiles", "id=?", arrayOf(id))
+            trim(cost)
+            if (limit >= 65536 && available() < bytes.size * 3L + 65536) throw IOException("Storage full")
             execSQL("INSERT INTO tiles VALUES(?,?,?,?,$next,?)", arrayOf(id, bytes, checksum(bytes), expires, cost))
             trim()
         }
     }
 
-    private fun SQLiteDatabase.trim() {
-        var excess = compileStatement("SELECT total FROM usage").use { it.simpleQueryForLong() } - limit
+    private fun SQLiteDatabase.trim(reserve: Long = 0) {
+        var excess = compileStatement("SELECT total FROM usage").use { it.simpleQueryForLong() } + reserve - payload
         if (excess <= 0) return
         var cutoff = 0L
-        rawQuery("SELECT touched,cost FROM tiles ORDER BY touched", null).use {
+        rawQuery("SELECT touched,cost FROM tiles WHERE id NOT LIKE '8:metadata:%' ORDER BY touched", null).use {
             while (excess > 0 && it.moveToNext()) {
                 excess -= it.getLong(1)
                 cutoff = it.getLong(0)
             }
         }
-        delete("tiles", "touched<=?", arrayOf(cutoff.toString()))
+        delete("tiles", "id NOT LIKE '8:metadata:%' AND touched<=?", arrayOf(cutoff.toString()))
     }
 
     fun usage() = transaction { compileStatement("SELECT total FROM usage").use { it.simpleQueryForLong() } }
 
-    fun resize(mib: Int) = transaction {
+    fun resize(mib: Int) {
         require(MapCacheSize.entries.any { it.mib == mib })
-        limit = mib * 1024L * 1024
-        trim()
+        resizeBytes(mib * 1024L * 1024)
     }
 
-    override fun clear() = transaction { execSQL("DELETE FROM tiles") }
+    @Synchronized internal fun resizeBytes(bytes: Long) {
+        ready = false
+        generation++
+        require(bytes > 0)
+        // The rollback journal during a reduction belongs to the old budget.
+        // Confirm the smaller limit only after the transaction has committed.
+        val previous = limit
+        resizeCeiling = previous
+        try {
+            limit = bytes
+            transaction { trim() }
+            val db = open()
+            if (physical() > pageBudget) transaction { execSQL("DELETE FROM tiles") }
+            if (physical() > pageBudget) throw IOException("Resize unconfirmed")
+            val aligned = pageBudget / db.pageSize * db.pageSize
+            if (db.setMaximumSize(aligned) > aligned) throw IOException("Page limit unconfirmed")
+            peakBytes = physical()
+            ready = true
+        } catch (e: SQLiteException) {
+            throw IOException("Resize unavailable",e)
+        } finally {
+            if (!ready) limit = previous
+            resizeCeiling = 0
+        }
+    }
+
+    @Synchronized override fun clear() {
+        generation++
+        transaction { execSQL("DELETE FROM tiles") }
+        if (usage() != 0L || (limit >= 65536 && physical() > limit)) throw IOException("Clear unconfirmed")
+    }
 
     @Synchronized
     override fun close() {

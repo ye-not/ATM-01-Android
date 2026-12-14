@@ -375,7 +375,7 @@ private fun RadarScope(
             }
             if (mapTiles?.openFreeMap == true && state.mapProfile != com.yenot.atm01.core.domain.maps.MapProfile.OFF) {
                 val progress = mapTiles.updates.collectAsState().value
-                val message = if (!LocalMapConnected.current) "OFFLINE" else progress.state
+                val message = if (!LocalMapConnected.current && progress.used == 0) "OFFLINE" else progress.state
                 Text(androidx.compose.ui.text.buildAnnotatedString {
                     append("MAP $message · ")
                     fun link(label: String, url: String) {

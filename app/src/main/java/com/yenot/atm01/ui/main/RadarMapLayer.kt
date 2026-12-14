@@ -43,7 +43,31 @@ internal fun RadarMapLayer(
     profile: MapProfile,
     modifier: Modifier
 ) {
-    if (profile == MapProfile.OFF || (tiles.openFreeMap && !LocalMapConnected.current)) return
+    if (profile == MapProfile.OFF) return
+    val online = LocalMapConnected.current
+    val resolver = tiles.resolve
+    if (resolver != null) {
+        var active by remember(tiles) { mutableStateOf<MapTiles?>(null) }
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        val viewport = rememberUpdatedState(geometry)
+        LaunchedEffect(tiles,online,lifecycle) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                try {
+                    snapshotFlow { viewport.value }.conflate().collect {
+                        val next = withContext(Dispatchers.IO) { resolver(online) }
+                        active = next
+                        if (next == null) tiles.report(com.yenot.atm01.core.domain.maps.TileStatus("UNAVAILABLE"))
+                    }
+                } finally { active = null }
+            }
+        }
+        active?.let { layer ->
+            LaunchedEffect(layer) { layer.updates.collect { tiles.report(it) } }
+            key(layer) { RadarMapLayer(geometry,layer,profile,modifier) }
+        }
+        return
+    }
+    if (tiles.openFreeMap && !online && !tiles.offline) return
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     // Active profiles share coverage and projected paths. Navigation invalidates both immediately.
     val clip = remember(geometry, tiles) {
@@ -74,7 +98,7 @@ internal fun RadarMapLayer(
                         prepared = g to paths
                     } else if (tiles.status.state != "LOADING") prepared = null
                 }
-            } finally { prepared = null }
+            } finally { tiles.discardPending(); prepared = null }
         }
     }
     val (base,frame) = prepared ?: return
@@ -85,6 +109,8 @@ internal fun RadarMapLayer(
     val rotation = ((arc.finalAzimuthDegrees ?: 0.0) - (arc.initialAzimuthDegrees ?: 0.0)).toFloat()
     val scale = (geometry.viewport.pixelsPerMeter / base.viewport.pixelsPerMeter).toFloat()
     val ink = remember { android.graphics.Paint(1).apply { color = 0xff89a5a2.toInt() } }
+    val scope = rememberCoroutineScope()
+    val shown = remember(frame) { java.util.concurrent.atomic.AtomicBoolean() }
     Canvas(modifier.testTag("radarMapLayer")) {
         fun androidx.compose.ui.graphics.drawscope.DrawScope.paintFrame() {
             withTransform({
@@ -95,6 +121,13 @@ internal fun RadarMapLayer(
             }) { drawTiles(frame,profile,ink) }
         }
         if (clip == null) paintFrame() else clipPath(clip) { paintFrame() }
+        if (tiles.openFreeMap && geometry === base && shown.compareAndSet(false,true)) {
+            val rect = androidx.compose.ui.geometry.Rect(Offset.Zero,size)
+            for (drawing in frame) if (drawing.fills.any { profile.accepts(it.first) && it.second.getBounds().overlaps(rect) } ||
+                drawing.lines.any { profile.accepts(it.key) && it.value.getBounds().inflate(1f).overlaps(rect) } ||
+                drawing.points.any { rect.contains(it) } ||
+                (profile == MapProfile.GEO && drawing.labels.any { rect.contains(it.second) })) scope.launch { tiles.presented(drawing.features) }
+        }
     }
 }
 
@@ -144,6 +177,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawTiles(
 }
 
 private data class MapDrawing(
+    val features: List<MapFeature>,
     val labels: List<Pair<String, Offset>>,
     val fills: List<Pair<String, Path>>,
     val lines: Map<String, Path>,
@@ -192,7 +226,7 @@ private suspend fun RadarGeometry.prepareDrawing(features: List<MapFeature>): Ma
             }
         }
     }
-    return MapDrawing(labels, fills, lines, points)
+    return MapDrawing(features, labels, fills, lines, points)
 }
 
 private fun moveSegment(path: Path, start: Offset, end: Offset) {

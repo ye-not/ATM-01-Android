@@ -49,7 +49,8 @@ internal fun DrawScope.drawAircraftSymbols(marks: List<RadarTargetMark>) {
             rotate(mark.rotationDegrees?.toFloat() ?: 0f, Offset.Zero)
             scale(radius, radius, Offset.Zero)
         }) {
-            drawPath(glyph, ink.color, style = stroke)
+            if (mark.symbol in outlined) drawPath(glyph, ink.color, style = stroke)
+            else drawPath(glyph, ink.color)
         }
         ink.ageMark?.let {
             drawLine(it, Offset(x - radius * 0.38f, y + radius * 1.23f),
@@ -60,32 +61,37 @@ internal fun DrawScope.drawAircraftSymbols(marks: List<RadarTargetMark>) {
 
 private data class Glyph(val directed: Path, val neutral: Path)
 
+private val outlined = setOf(AircraftSymbol.GROUND_VEHICLE, AircraftSymbol.UAV, AircraftSymbol.UNKNOWN)
+
+private fun plane(size: Float, sweep: Float, width: Float = .14f): Glyph {
+    fun path(directed: Boolean) = Path().apply {
+        if (!directed) {
+            addRoundRect(androidx.compose.ui.geometry.RoundRect(
+                androidx.compose.ui.geometry.Rect(-width * size,-.86f * size,width * size,.86f * size),
+                androidx.compose.ui.geometry.CornerRadius(width * size)))
+            addRect(androidx.compose.ui.geometry.Rect(-size,-width * size,size,width * size))
+            return@apply
+        }
+        val tail = .35f
+        val edge = sweep
+        val points = floatArrayOf(0f,-1f,width,-.76f,width,-.28f,1f,edge-.14f,1f,edge+.06f,
+            width,.1f,width*.7f,.63f,tail,.77f,tail,.93f,0f,.84f)
+        for (i in points.indices step 2) {
+            if (i == 0) moveTo(0f,-size) else lineTo(points[i]*size,points[i+1]*size)
+        }
+        for (i in points.size-4 downTo 0 step 2) lineTo(-points[i]*size,points[i+1]*size)
+        close()
+    }
+    return Glyph(path(true),path(false))
+}
+
 private val glyphs by lazy { mapOf(
-    AircraftSymbol.AIRPLANE to Glyph(
-        Path().apply {
-            trace(0f, -1f, 0.22f, -0.55f, 0.25f, -0.14f, 1f, 0.25f, 1f, 0.48f,
-                0.25f, 0.21f, 0.22f, 0.59f, 0.5f, 0.85f, 0f, 0.78f, -0.5f, 0.85f,
-                -0.22f, 0.59f, -0.25f, 0.21f, -1f, 0.48f, -1f, 0.25f, -0.25f, -0.14f,
-                -0.22f, -0.55f, 0f, -1f)
-        },
-        Path().apply {
-            trace(0f, -0.82f, 0.24f, -0.47f, 0.24f, -0.18f, 1f, -0.18f, 1f, 0.18f,
-                0.24f, 0.18f, 0.24f, 0.47f, 0f, 0.82f, -0.24f, 0.47f, -0.24f, 0.18f,
-                -1f, 0.18f, -1f, -0.18f, -0.24f, -0.18f, -0.24f, -0.47f, 0f, -0.82f)
-        }
-    ),
+    AircraftSymbol.LIGHT to plane(.80f,0f),
+    AircraftSymbol.MEDIUM to plane(.94f,.31f),
+    AircraftSymbol.HEAVY to plane(1.06f,.39f,.18f),
+    AircraftSymbol.AIRPLANE to plane(.9f,.16f),
+    AircraftSymbol.GLIDER to plane(1f,-.05f,.075f),
     AircraftSymbol.HELICOPTER to Glyph(helicopter(true), helicopter(false)),
-    AircraftSymbol.GLIDER to Glyph(
-        Path().apply {
-            trace(-1f, 0.22f, -0.78f, -0.02f, -0.16f, -0.28f, 0f, -0.83f, 0.16f, -0.28f,
-                0.78f, -0.02f, 1f, 0.22f, 0f, 0.04f, -1f, 0.22f)
-            trace(0f, 0.04f, 0f, 0.8f)
-        },
-        Path().apply {
-            trace(-1f, 0f, -0.17f, -0.23f, 0f, -0.7f, 0.17f, -0.23f, 1f, 0f,
-                0.17f, 0.23f, 0f, 0.7f, -0.17f, 0.23f, -1f, 0f)
-        }
-    ),
     AircraftSymbol.GROUND_VEHICLE to Glyph(
         Path().apply { square(); trace(-0.3f, -0.13f, 0f, -0.42f, 0.3f, -0.13f) },
         Path().apply { square(); trace(-0.35f, 0f, 0.35f, 0f) }
@@ -98,10 +104,19 @@ private val glyphs by lazy { mapOf(
 ) }
 
 private fun helicopter(directed: Boolean) = Path().apply {
-    addOval(androidx.compose.ui.geometry.Rect(-0.66f, -0.66f, 0.66f, 0.66f))
-    trace(-0.97f, 0f, 0.97f, 0f)
-    trace(0f, -0.42f, 0f, if (directed) 1f else 0.42f)
-    if (directed) trace(-0.23f, 0.9f, 0.23f, 0.9f)
+    fillType = androidx.compose.ui.graphics.PathFillType.NonZero
+    addOval(androidx.compose.ui.geometry.Rect(-.3f,-.51f,.3f,.42f))
+    for (dx in listOf(-1f,1f)) for (dy in listOf(-1f,1f)) {
+        val x = dx*.71f
+        val y = dy*.71f
+        val w = .065f
+        trace(-y*w,x*w,x-y*w,y+x*w,x+y*w,y-x*w,y*w,-x*w)
+        close()
+    }
+    if (directed) {
+        addRect(androidx.compose.ui.geometry.Rect(-.08f,.25f,.08f,1f))
+        addRect(androidx.compose.ui.geometry.Rect(-.25f,.85f,.25f,.96f))
+    }
 }
 
 private fun uav(directed: Boolean) = Path().apply {

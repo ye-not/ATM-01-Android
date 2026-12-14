@@ -142,6 +142,7 @@ class MainScreenViewModel internal constructor(
 
     internal fun foreground() {
         stopped = false
+        considerStartup()
         // Coroutine delays can be suspended during deep sleep.
         scheduleExpiry(state.value.radar.places?.home)
     }
@@ -197,20 +198,56 @@ class MainScreenViewModel internal constructor(
         } catch (_: IOException) { CommandResult.Rejected("Could not save places") }
     }
 
+    internal val startup = MutableStateFlow("WAIT SETTINGS")
+    private var online = false
+    private var initialized = false
+    private var userMoved = false
+    private var finished = false
+    private var rangeWrite: Job? = null
+
+    internal fun networkAvailable(value: Boolean) {
+        online = value
+        considerStartup()
+    }
+
+    private fun considerStartup() {
+        if (finished || !initialized || !mutableSettingsAvailable.value || providers == null || sources == null) return
+        val reason = providers.state.value.reason
+        if (reason == "LOADING") return
+        if (reason == "LOCAL LIMIT REACHED" && settings.value?.autoLive == true) {
+            startup.value = "WAIT LOCAL LIMIT"
+            return
+        }
+        startup.value = when {
+            settings.value?.autoLive != true -> "OFF"
+            reason != null -> reason
+            !online || stopped -> "WAIT NETWORK"
+            else -> "START REQUESTED"
+        }
+        if (startup.value == "WAIT NETWORK") return
+        finished = true
+        if (startup.value == "START REQUESTED") viewModelScope.launch { sources.execute(SourceAction.LaunchLive) }
+    }
+
     init {
-        if (book != null) viewModelScope.launch {
+        val homeJob = if (book != null) viewModelScope.launch {
             try {
                 val saved = withContext(Dispatchers.IO) { book.load() }
                 publishPlaces(saved, "")
-                if (saved.auto && !stopped) locateOnce()
+                if (saved.auto && !stopped) {
+                    locateOnce()
+                    locationJob?.join()
+                }
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { publishPlaces(null,"PLACES UNAVAILABLE") }
-        }
+        } else null
         if (providers != null) viewModelScope.launch {
             providers.load()
+            considerStartup()
             while (true) {
                 kotlinx.coroutines.delay(60_000)
                 if (providers.state.value.used > 0) providers.refreshLimit()
+                considerStartup()
             }
         }
         if (airspace != null) {
@@ -222,12 +259,16 @@ class MainScreenViewModel internal constructor(
             viewModelScope.launch {
                 settingsRepository.snapshots.collect { snapshot ->
                     val saved = snapshot.settings
+                    if (!snapshot.available && !finished) startup.value = "WAIT SETTINGS"
                     if (snapshot.available) {
                         confirmedCacheSize.complete(saved.cacheMiB)
+                        if (!initialized) homeJob?.join()
                         applyRadarSettings(saved)
+                        initialized = true
                     }
                     mutableSettings.value = saved
                     mutableSettingsAvailable.value = snapshot.available
+                    considerStartup()
                     mutableSettingsHealth.value = mutableSettingsHealth.value.afterRead(snapshot.available)
                     val openEditor = mutableEditor.value
                     if (snapshot.available && openEditor != null && openEditor.draft == null) {
@@ -242,6 +283,8 @@ class MainScreenViewModel internal constructor(
 
     internal fun controlSource(action: SourceAction) {
         val controller = sources ?: return
+        finished = true
+        startup.value = "MANUAL"
         viewModelScope.launch { controller.execute(action) }
     }
 
@@ -332,8 +375,14 @@ class MainScreenViewModel internal constructor(
             RadarRanges.closestMeters(radar.rangeMeters, settings.distanceUnit)
         }
         startupRangeResolved = true
-        val reference = settings.observationCenter?.coordinates ?: if (book != null)
-            com.yenot.atm01.core.model.GeoPoint(55.591499,37.261501) else UUEE_REFERENCE
+        val reference = when {
+            !initialized && !userMoved -> radar.places?.let { places ->
+                places.home?.takeIf { (it.kind == HomeKind.MANUAL) != places.auto }?.point
+            } ?: UUEE_REFERENCE
+            initialized && mutableSettings.value?.observationCenter != settings.observationCenter ->
+                settings.observationCenter?.coordinates ?: radar.places?.home?.point ?: UUEE_REFERENCE
+            else -> radar.navigation.reference
+        }
         val navigation = radar.navigation.let {
             if (reference == it.reference) it else it.copy(reference = reference, center = if (radar.followEnabled) it.center else reference)
         }
@@ -341,7 +390,7 @@ class MainScreenViewModel internal constructor(
             rangeMeters = range,
             distanceUnit = settings.distanceUnit,
             navigation = navigation,
-            needsReference = book != null && settings.observationCenter == null,
+            needsReference = false,
             mapProfile = settings.mapProfile,
             preferences = settings.radar
         ))
@@ -391,6 +440,10 @@ class MainScreenViewModel internal constructor(
         val draft = current.draft ?: return
         val updated = draft.validatedSettings() ?: return
         if (current.saving || !mutableSettingsAvailable.value) return
+        if (!updated.autoLive || providerEdit != null) {
+            finished = true
+            startup.value = "SETTINGS CHANGED"
+        }
 
         mutableEditor.value = current.copy(saving = true, saveError = null)
         viewModelScope.launch {
@@ -407,8 +460,12 @@ class MainScreenViewModel internal constructor(
             val prefix = if (providerEdit == null) "" else "Provider saved. "
             try {
                 repository.update { stored ->
-                    if (stored != original) throw SettingsChangedException()
-                    updated
+                    if (stored.distanceUnit != original.distanceUnit || stored.copy(initialRangeMeters = original.initialRangeMeters) != original) throw SettingsChangedException()
+                    if (draft.resetRange) updated else updated.copy(initialRangeMeters = RadarRanges.closestMeters(state.value.radar.rangeMeters, updated.distanceUnit))
+                }
+                if (draft.resetRange) radarStateMutex.withLock {
+                    val snapshot = mutableState.value
+                    mutableState.value = snapshot.copy(radar = snapshot.radar.copy(rangeMeters = updated.initialRangeMeters))
                 }
                 var pending = draft
                 fun partial(reason: String) {
@@ -610,6 +667,17 @@ class MainScreenViewModel internal constructor(
     }
 
     private fun applyCommandState(current: MainScreenState, radar: RadarUiState): CommandResult {
+        if (radar.navigation.center != current.radar.navigation.center || radar.followEnabled || radar.rangeMeters != current.radar.rangeMeters) userMoved = true
+        if (radar.rangeMeters != current.radar.rangeMeters && settingsRepository != null && mutableSettingsAvailable.value) {
+            rangeWrite?.cancel()
+            rangeWrite = viewModelScope.launch {
+                kotlinx.coroutines.delay(180)
+                try {
+                    settingsRepository.update { it.copy(initialRangeMeters = RadarRanges.closestMeters(
+                        state.value.radar.rangeMeters, it.distanceUnit)) }
+                } catch (_: IOException) { startup.value = "RANGE SAVE FAILED" }
+            }
+        }
         if (!startupRangeResolved && radar.rangeMeters != current.radar.rangeMeters) {
             zoomChangedBeforeStartupRange = true
         }

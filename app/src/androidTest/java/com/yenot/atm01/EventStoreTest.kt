@@ -11,6 +11,27 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class EventStoreTest {
+    @Test fun unreadRevisionAndClear() {
+        val dir = Files.createTempDirectory(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir.toPath(),"read").toFile()
+        val owner = Journal(DataSourceType.REPLAY,"test")
+        val row = Entry("episode",Topic.EMERGENCY,owner.mode,owner.session,owner.source,
+            "track",Instant.EPOCH,Instant.EPOCH,"ACTIVE","7700")
+        fun batch(rev: Int) = Delta(listOf(row.copy(revision=rev)),emptyList(),emptyList())
+        EventStore(dir).use {
+            it.save(owner,batch(0),1)
+            assertEquals(1,it.unread()["REPLAY"])
+            it.read(row.id,0)
+            it.save(owner,batch(0),2)
+            assertTrue(it.unread().isEmpty())
+            it.save(owner,batch(1),3)
+            assertEquals(1,it.unread()["REPLAY"])
+            it.clear("REPLAY",Topic.EMERGENCY)
+            it.save(owner,batch(1),4)
+            assertEquals(0,it.list(0,null).first)
+        }
+        EventStore(dir).use { assertTrue(it.unread().isEmpty()) }
+    }
+
     @Test fun persistenceRetentionAndRights() {
         val dir = Files.createTempDirectory(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir.toPath(),"journal").toFile()
         val day = Duration.ofDays(1)

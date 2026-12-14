@@ -73,6 +73,7 @@ class SettingsRepositoryTest {
             verticalSpeedUnit = VerticalSpeedUnit.MPS,
             historyRetention = Duration.ofDays(12),
             mapProfile = com.yenot.atm01.core.domain.maps.MapProfile.NAV,
+            autoLive = false,
             cacheMiB = 5120,
             immersiveMode = false,
             keepScreenOn = false,

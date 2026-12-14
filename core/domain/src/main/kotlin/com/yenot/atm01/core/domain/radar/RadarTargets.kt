@@ -17,11 +17,28 @@ import kotlin.math.hypot
 import kotlinx.coroutines.ensureActive
 
 enum class AircraftSymbol {
-    AIRPLANE, HELICOPTER, GLIDER, GROUND_VEHICLE, UAV, UNKNOWN;
+    LIGHT, MEDIUM, HEAVY, AIRPLANE, HELICOPTER, GLIDER, GROUND_VEHICLE, UAV, UNKNOWN;
 
     companion object {
+        fun classify(type: String?, category: String?): AircraftSymbol {
+            val kind = fromCategory(category)
+            if (kind !in setOf(UNKNOWN, AIRPLANE)) return kind
+            return when (type?.trim()?.uppercase()) {
+                "B737","B738","A320" -> MEDIUM
+                "B747","B777","A380","IL-76","ИЛ-76" -> HEAVY
+                else -> kind
+            }
+        }
+
         fun fromCategory(category: String?): AircraftSymbol = when (category?.trim()?.uppercase()) {
-            "AIRPLANE" -> AIRPLANE
+            "LIGHT", "A1" -> LIGHT
+            "MEDIUM", "A2", "A3" -> MEDIUM
+            "HEAVY", "A4", "A5" -> HEAVY
+            "AIRPLANE", "A6" -> AIRPLANE
+            "A7" -> HELICOPTER
+            "B1" -> GLIDER
+            "B6" -> UAV
+            "C1", "C2" -> GROUND_VEHICLE
             "HELICOPTER" -> HELICOPTER
             "GLIDER" -> GLIDER
             "GROUND_VEHICLE" -> GROUND_VEHICLE
@@ -117,7 +134,7 @@ suspend fun RadarGeometry.prepareTargets(
             if (point != null) {
                 add(RadarTargetMark(
                     point,
-                    AircraftSymbol.fromCategory(target.latestObservation.identity.category),
+                    target.latestObservation.identity.let { AircraftSymbol.classify(it.aircraftType, it.category) },
                     orientation?.bearing?.degreesAt(viewport),
                     target.state,
                     key in confirmedEmergencies,

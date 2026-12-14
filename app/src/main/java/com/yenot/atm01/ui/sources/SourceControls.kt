@@ -77,7 +77,7 @@ internal fun SourceControls(state: SourceControlsState, onAction: (SourceAction)
             state.liveButton?.let { label ->
                 SourceButton(label, enabled = state.type != DataSourceType.LIVE) { onAction(SourceAction.Auxiliary) }
             }
-            if (state.type != null) {
+            if (state.type != null || state.startup.startsWith("WAIT")) {
                 SourceButton("STOP") { onAction(SourceAction.Stop) }
             }
             if (state.type != null && state.type != DataSourceType.LIVE) {
@@ -103,6 +103,7 @@ internal fun SourceControls(state: SourceControlsState, onAction: (SourceAction)
         if (state.type != DataSourceType.LIVE) state.provider?.reason?.let {
             Text("LIVE OFF · $it   /   SETTINGS → DATA SOURCES", color = AtmColors.Caution, style = AtmTypography.InstrumentLabel)
         }
+        if (state.type == null) Text("AUTO LIVE · " + state.startup, color = AtmColors.TextSecondary)
         state.error?.let { Text(it, color = AtmColors.Warning, style = AtmTypography.InstrumentLabel) }
     }
 }

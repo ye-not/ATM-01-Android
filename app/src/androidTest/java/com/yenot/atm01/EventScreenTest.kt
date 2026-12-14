@@ -36,6 +36,8 @@ class EventScreenTest {
         val before = desk.options.value
         click("SETTINGS")
         fun section(name: String) = ui.onNodeWithTag("settings-$name").performScrollTo().performClick()
+        section("DATA SOURCES")
+        capture("auto")
         section("EVENTS")
         capture("settings")
         section("SOUND")
@@ -163,9 +165,11 @@ class EventScreenTest {
             if (desk.options.value != before) runBlocking { check(desk.save(before)) }
         }
         click("SPECIAL")
-        ui.onNodeWithText("Ил-76",substring=true).assertExists()
+        ui.onNodeWithText("Factory · Ил-76 · exact names only").assertExists()
         capture("special")
         click("CLOSE")
+        click("CLOSE AIRCRAFT")
+        ui.waitUntil(5000) { !vm.state.value.radar.followEnabled && vm.state.value.radar.selectedTrackKey == null }
         click("DIAG")
         click("STOP")
         click("BACK")

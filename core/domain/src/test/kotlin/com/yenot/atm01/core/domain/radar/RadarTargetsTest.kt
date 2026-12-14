@@ -33,7 +33,11 @@ class RadarTargetsTest {
         for (symbol in AircraftSymbol.entries.filterNot { it == AircraftSymbol.UNKNOWN }) {
             assertEquals(symbol, AircraftSymbol.fromCategory(" ${symbol.name.lowercase()} "))
         }
-        for (unknown in listOf(null, "SURFACE", "A7", "B738", "TEST123")) {
+        assertEquals(AircraftSymbol.HELICOPTER, AircraftSymbol.classify(null," a7 "))
+        assertEquals(AircraftSymbol.MEDIUM, AircraftSymbol.classify("B738",null))
+        assertEquals(AircraftSymbol.HEAVY, AircraftSymbol.classify(null,"A5"))
+        assertEquals(AircraftSymbol.UAV, AircraftSymbol.classify("B738","B6"))
+        for (unknown in listOf(null, "SURFACE", "B738", "TEST123")) {
             assertEquals(AircraftSymbol.UNKNOWN, AircraftSymbol.fromCategory(unknown))
         }
         val result = geometry.projectTargets(snapshot(target("Airplane", motion = AircraftMotion(onGround = true))))

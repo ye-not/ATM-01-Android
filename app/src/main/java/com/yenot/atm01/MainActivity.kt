@@ -99,9 +99,11 @@ open class MainActivity : ComponentActivity() {
         val cache = com.yenot.atm01.data.maps.MapProvider.cache(applicationContext)
         viewModel.clearTiles = cache::clear
         viewModel.resizeTiles = cache::resize
+        val cacheChecked = mutableStateOf(false)
         lifecycleScope.launch {
             try { viewModel.applyStartupCacheSize() }
             catch (_: java.io.IOException) { Toast.makeText(this@MainActivity, "Map cache unavailable", Toast.LENGTH_SHORT).show() }
+            cacheChecked.value = true
         }
         val networkUpdates = observeDefaultNetwork(getSystemService(ConnectivityManager::class.java))
         val readDevice = { readDeviceDiagnostics(this) }
@@ -131,8 +133,9 @@ open class MainActivity : ComponentActivity() {
                 val settingsAvailable by viewModel.settingsAvailable.collectAsStateWithLifecycle()
                 val settingsHealth by viewModel.settingsHealth.collectAsStateWithLifecycle()
                 val provider = viewModel.providers?.state?.collectAsStateWithLifecycle()?.value
-                val sourceControls = viewModel.sourceControls.collectAsStateWithLifecycle().value.copy(provider = provider)
+                val sourceControls = viewModel.sourceControls.collectAsStateWithLifecycle().value.copy(provider = provider, startup = viewModel.startup.collectAsStateWithLifecycle().value)
                 val network by networkUpdates.collectAsStateWithLifecycle(initialValue = NetworkDiagnostics())
+                androidx.compose.runtime.LaunchedEffect(network) { viewModel.networkAvailable(network.validated == true) }
                 var diagnosticsOpen by rememberSaveable { mutableStateOf(false) }
                 com.yenot.atm01.ui.main.EventHost(viewModel) {
                 Scaffold(
@@ -182,7 +185,7 @@ open class MainActivity : ComponentActivity() {
                                 onDiagnostics = { diagnosticsOpen = true },
                                 testData = testData || sourceControls.syntheticLive,
                                 motionTime = state.sourceMotionTime ?: viewModel.motionTime,
-                                mapTiles = mapTiles
+                                mapTiles = mapTiles.takeIf { settingsAvailable && cacheChecked.value }
                             )
                         }
                     }

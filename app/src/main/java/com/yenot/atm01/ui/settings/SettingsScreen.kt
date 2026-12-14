@@ -136,7 +136,12 @@ internal fun SettingsScreen(
                         "MAPS" -> MapSettings(draft,enabled,onEdit)
                         "LOCATION" -> if (radar != null) LocationSettings(radar,draft,enabled,onEdit)
                         "SYSTEM" -> SystemSettings(draft,enabled,onEdit)
-                        "DATA SOURCES" -> if (provider != null) DataSources(provider,edit,enabled) { edit = it }
+                        "DATA SOURCES" -> {
+                            SettingSwitch("AUTO START LIVE", draft.values.autoLive, enabled) { on ->
+                                onEdit { it.copy(values = it.values.copy(autoLive = on)) }
+                            }
+                            if (provider != null) DataSources(provider,edit,enabled) { edit = it }
+                        }
                         "HISTORY" -> DataStorage(draft,enabled,onEdit)
                         "EVENTS" -> Section("LOCAL EMERGENCY") {
                             SettingChoice("Local alerts",draft.values.radar.alertRadius,AlertRadius.entries,enabled,{ it.label }) { radius ->
@@ -185,7 +190,7 @@ internal fun SettingsScreen(
             confirmButton = {
                 TextButton(onClick = {
                     if (provider != null) edit = ProviderEdit(false, 20)
-                    onEdit { SettingsDraft(InstrumentSettings()) }
+                    onEdit { SettingsDraft(InstrumentSettings(), resetRange = true) }
                     confirmReset = false
                 }) { Text("RESET") }
             },
@@ -204,10 +209,7 @@ private fun RadarConfiguration(draft: SettingsDraft, enabled: Boolean, onEdit: (
             onEdit { it.copy(longitude = value) }
         }
         draft.coordinateError?.let { Text(it, color = AtmColors.Warning, style = AtmTypography.Status) }
-        SettingChoice(
-            "Initial range", draft.values.initialRangeMeters, RadarRanges.optionsMeters(draft.values.distanceUnit), enabled,
-            label = { formatRadarDistance(it, draft.values.distanceUnit, Locale.US) }
-        ) { value -> onEdit { it.copy(values = it.values.copy(initialRangeMeters = value)) } }
+        Text("Startup range · last radar range")
     }
 }
 

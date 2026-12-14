@@ -58,6 +58,7 @@ internal fun AircraftInfoPanel(
     targetLost: Boolean = false,
     emergency: EmergencyCategory? = null,
     following: Boolean = false,
+    onCloseAircraft: (() -> Unit)? = null,
     onFollow: (() -> Unit)? = null
 ) {
     val locale = LocalConfiguration.current.locales[0]
@@ -95,6 +96,9 @@ internal fun AircraftInfoPanel(
             color = AtmColors.Primary,
             style = AtmTypography.InstrumentTitle
         )
+        if ((selectedAircraft != null || targetLost) && onCloseAircraft != null) {
+            androidx.compose.material3.TextButton(onClick = onCloseAircraft) { Text("CLOSE AIRCRAFT") }
+        }
         if (selectedAircraft != null && onFollow != null) {
             androidx.compose.material3.Button(onClick = onFollow, modifier = Modifier.fillMaxWidth(),
                 enabled = following || (!targetLost && selectedAircraft.position != null)) {

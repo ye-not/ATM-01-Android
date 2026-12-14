@@ -70,7 +70,7 @@ internal fun DiagnosticsScreen(
         if (radar != null) value = withContext(Dispatchers.IO) {
             val maps = com.yenot.atm01.data.maps.MapProvider
             listOf(
-                runCatching { "${maps.cache(context).usage()} bytes" }.getOrDefault("UNAVAILABLE"),
+                runCatching { "${if (maps.cache(context).ready) "READY" else "DISABLED"} · ${maps.cache(context).physical()} bytes / ${maps.cache(context).capacity / 1048576} MiB" }.getOrDefault("UNAVAILABLE"),
                 runCatching {
                     val counts = com.yenot.atm01.data.AirCatalog(context).counts()
                     "${counts[0]} sites · ${counts[1]} aids"
@@ -86,9 +86,10 @@ internal fun DiagnosticsScreen(
         listOf(
             "MAPS" to listOf(
                 "Profile / source" to "${radar.mapProfile} · OpenFreeMap",
-                "Disk cache" to "DISABLED · provider policy pending",
+                "Disk cache" to "VISIBLE TILES ONLY",
+                "Version" to com.yenot.atm01.data.maps.MapProvider.planet.let { it.version + if (it.degraded) " · DEGRADED" else "" },
                 "Active requests" to (tileStatus?.requests ?: 0).toString(),
-                "Last frame / tiles / errors" to if (off) "OFF · 0 · 0" else if (network.connected != true) "OFFLINE" else
+                "Last frame / tiles / errors" to if (off) "OFF · 0 · 0" else if (network.connected != true && tileStatus?.used == 0) "OFFLINE" else
                     (tileStatus?.let { "${it.state} · ${it.used} · ${it.errors}" } ?: UNKNOWN)
             ),
             "OFFLINE DATA" to listOf(

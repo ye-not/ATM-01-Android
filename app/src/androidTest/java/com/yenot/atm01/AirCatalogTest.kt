@@ -72,6 +72,16 @@ class AirCatalogTest {
             fun waitTag(tag:String) = ui.waitUntil(15000) { ui.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
             fun press(desc:String) = ui.onNodeWithContentDescription(desc).performClick()
             waitTag("radarViewport")
+            fun search(code:String) {
+                press("Open places")
+                waitTag("airportSearch")
+                ui.onNodeWithTag("airportSearch").performTextInput(code)
+                waitTag("site-$code")
+                ui.onNodeWithTag("site-$code").performClick()
+                waitTag("runwayDiagram")
+            }
+            search("UUWW")
+            press("Set site reference")
             ui.waitUntil(15000) { radar().navigation.center == vko && radar().rangeMeters == 18520.0 }
             repeat(3) { press("Cycle map profile") }
             waitTag("airChart")
@@ -88,14 +98,6 @@ class AirCatalogTest {
             scope.performTouchInput { click(Offset(point.xPixels.toFloat(),point.yPixels.toFloat())) }
             ui.waitUntil(5000) { (radar().openSite ?: 0)<0 }
             press("Close places")
-            fun search(code:String) {
-                press("Open places")
-                waitTag("airportSearch")
-                ui.onNodeWithTag("airportSearch").performTextInput(code)
-                waitTag("site-$code")
-                ui.onNodeWithTag("site-$code").performClick()
-                waitTag("runwayDiagram")
-            }
             search("UUEE")
             press("Center on site")
             ui.waitUntil(5000) { radar().navigation.center != vko }

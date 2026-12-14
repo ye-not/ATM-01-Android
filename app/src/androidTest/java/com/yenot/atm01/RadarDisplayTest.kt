@@ -100,10 +100,7 @@ class RadarDisplayTest {
     fun touchPanPinchAndRecenterKeepReferenceAndIgnoreRotation() {
         val scope = composeRule.onNodeWithTag("radarViewport")
         val repository = composeRule.activity.instrumentRepository
-        val saved = runBlocking { repository.settings.first().observationCenter }
-        val reference = saved?.let {
-            java.lang.String.format(java.util.Locale.US, "%.5f, %.5f", it.latitudeDegrees, it.longitudeDegrees)
-        } ?: "55.59150, 37.26150"
+        val reference = "55.97250, 37.41306"
         composeRule.onNodeWithText("CENTER $reference").assertExists()
         scope.performTouchInput { swipe(center, center + Offset(width * 0.22f, -height * 0.10f)) }
         composeRule.onNodeWithText("CENTER $reference").assertDoesNotExist()

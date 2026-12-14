@@ -61,8 +61,9 @@ class SettingsScreenTest {
             assertEquals(ObservationCenter(-33.45, 70.5), runBlocking { repository.settings.first() }.observationCenter)
         }
         ActivityScenario.launch(MainActivity::class.java).use {
-            waitForText("CENTER -33.45000, 70.50000")
-            waitForText("REFERENCE -33.45000, 70.50000")
+            waitForText("CENTER 55.97250, 37.41306")
+            waitForText("REFERENCE 55.97250, 37.41306")
+            assertEquals(ObservationCenter(-33.45,70.5),runBlocking { repository.settings.first() }.observationCenter)
         }
     }
 
@@ -96,7 +97,7 @@ class SettingsScreenTest {
             choose("Speed: KT", "KMH")
             choose("Vertical speed: FPM", "MPS")
             section("RADAR")
-            choose("Initial range: 80 KM", "40 KM")
+            composeRule.onNodeWithText("Startup range · last radar range").performScrollTo()
             section("SYSTEM")
             composeRule.onNodeWithText("Fullscreen").performScrollTo().performClick()
             composeRule.onNodeWithText("APPLY").performClick()
@@ -107,6 +108,8 @@ class SettingsScreenTest {
             assertEquals(SpeedUnit.KMH, saved.speedUnit)
             assertEquals(VerticalSpeedUnit.MPS, saved.verticalSpeedUnit)
             assertEquals(false, saved.immersiveMode)
+            composeRule.onNodeWithContentDescription("Zoom radar in").performClick()
+            composeRule.waitUntil(5000) { runBlocking { repository.settings.first() }.initialRangeMeters == 40000.0 }
         }
         ActivityScenario.launch(MainActivity::class.java).use {
             waitForText("40 KM")
@@ -117,7 +120,7 @@ class SettingsScreenTest {
             composeRule.onNodeWithText("RESET").performClick()
             assertEquals(DistanceUnit.KM, runBlocking { repository.settings.first() }.distanceUnit)
             composeRule.onNodeWithText("APPLY").performClick()
-            waitForText("20 NM")
+            waitForText("40 NM")
             assertEquals(InstrumentSettings(), runBlocking { repository.settings.first() })
         }
     }
@@ -140,11 +143,12 @@ class SettingsScreenTest {
             clickControl("Aircraft trails: 10 MIN")
             clickControl("Alert radius: 50 NM")
             clickControl("Zoom radar in")
+            composeRule.waitUntil(5000) { runBlocking { repository.settings.first() }.initialRangeMeters == 37040.0 }
             composeRule.onAllNodesWithText("20 NM").assertCountEquals(2)
         }
         ActivityScenario.launch(MainActivity::class.java).use {
             waitForText("FILTER ACTIVE · GROUND HIDDEN · MIN -100 FT · MAX 1000 FT")
-            composeRule.onAllNodesWithText("40 NM").assertCountEquals(2)
+            composeRule.onAllNodesWithText("20 NM").assertCountEquals(2)
             composeRule.onNodeWithContentDescription("Aircraft tags: OFF").assertExists()
             composeRule.onNodeWithContentDescription("Aircraft vectors: 5 MIN").assertExists()
             composeRule.onNodeWithContentDescription("Aircraft trails: 15 MIN").assertExists()

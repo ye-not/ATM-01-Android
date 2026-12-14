@@ -210,6 +210,18 @@ class RadarLocalMapTest {
                 compose.onNodeWithTag("radarMapLayer").assertExists()
                 assertTrue(radar().followEnabled)
                 centers.add(radar().navigation.center)
+                if (samples % 70 == 12) {
+                    val bounds = compose.onNodeWithTag("radarViewport").fetchSemanticsNode().boundsInWindow
+                    val image = requireNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
+                    try {
+                        assertEquals(expectedFill(MapProfile.NAV),image.waterFill(bounds))
+                        val center = bounds.center
+                        assertTrue((-16..16).any { dx -> (-16..16).any { dy ->
+                            val pixel = image.getPixel(center.x.toInt()+dx,center.y.toInt()+dy)
+                            Color.green(pixel) > 160 && Color.green(pixel) > Color.red(pixel)+55
+                        } })
+                    } finally { image.recycle() }
+                }
                 samples++
                 Thread.sleep(100)
             } while (android.os.SystemClock.elapsedRealtime()-start < 60000)

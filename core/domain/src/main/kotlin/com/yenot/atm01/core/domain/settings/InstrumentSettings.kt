@@ -28,6 +28,7 @@ data class InstrumentSettings(
     val radar: RadarPreferences = RadarPreferences(),
     val mapProfile: com.yenot.atm01.core.domain.maps.MapProfile = com.yenot.atm01.core.domain.maps.MapProfile.NAV,
     val cacheMiB: Int = 512,
+    val autoLive: Boolean = true,
     val vectorAnimation: Boolean = true
 ) {
     init {

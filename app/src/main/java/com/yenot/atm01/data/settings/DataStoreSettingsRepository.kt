@@ -70,6 +70,7 @@ internal class DataStoreSettingsRepository(
             }
             preferences[Keys.mapProfile] = settings.mapProfile.name
             preferences[Keys.cache] = settings.cacheMiB
+            preferences[Keys.auto] = settings.autoLive
             preferences[Keys.range] = settings.initialRangeMeters
             preferences[Keys.distance] = settings.distanceUnit.name
             preferences[Keys.animation] = settings.vectorAnimation
@@ -119,6 +120,7 @@ private fun Preferences.toSettings(): InstrumentSettings {
         observationCenter = center,
         mapProfile = enumOrDefault(Keys.mapProfile, defaults.mapProfile),
         cacheMiB = this[Keys.cache]?.takeIf { it in setOf(256,512,1024,2048,5120) } ?: defaults.cacheMiB,
+        autoLive = this[Keys.auto] ?: true,
         initialRangeMeters = RadarRanges.storedMeters(this[Keys.range], distanceUnit),
         distanceUnit = distanceUnit,
         vectorAnimation = this[Keys.animation] ?: true,
@@ -148,6 +150,7 @@ private object Keys {
     val longitude = doublePreferencesKey("center_longitude_degrees")
     val range = doublePreferencesKey("initial_range_meters")
     val distance = stringPreferencesKey("distance_unit")
+    val auto = booleanPreferencesKey("auto_live")
     val animation = booleanPreferencesKey("vector_animation")
     val altitude = stringPreferencesKey("altitude_unit")
     val speed = stringPreferencesKey("speed_unit")

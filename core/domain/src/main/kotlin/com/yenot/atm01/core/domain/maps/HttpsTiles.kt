@@ -107,7 +107,7 @@ class HttpsTiles(
         c.readTimeout = timeoutMs
         c.useCaches = false
         c.instanceFollowRedirects = false
-        c.setRequestProperty("User-Agent", "ATM-01-Android/0.0.6 (com.yenot.atm01)")
+        c.setRequestProperty("User-Agent", "ATM-01-Android/0.0.7 (com.yenot.atm01)")
         c.setRequestProperty("Accept-Encoding", "gzip")
         val old = synchronized(prior) { prior[tile] }
         old?.tag?.let { c.setRequestProperty("If-None-Match", it) }

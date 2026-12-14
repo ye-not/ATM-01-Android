@@ -37,7 +37,7 @@ class DiagnosticsScreenTest {
             version, versionCode, Build.MODEL, "${Build.VERSION.RELEASE} / ${Build.VERSION.SDK_INT}",
             "Screen resolution", "Available / total RAM", "Free internal storage", "AVAILABLE",
             "Last successful retrieval", "NOT IMPLEMENTED",
-            "Disk cache", "OurAirports", "Fix age", "DISABLED · provider policy pending", "Active requests"
+            "Disk cache", "OurAirports", "Fix age", "VISIBLE TILES ONLY", "Active requests"
         )) {
             waitForText(text)
             composeRule.onNodeWithText(text).performScrollTo().assertIsDisplayed()

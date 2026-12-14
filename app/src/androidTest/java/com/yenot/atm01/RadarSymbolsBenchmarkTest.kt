@@ -1,6 +1,7 @@
 package com.yenot.atm01
 
 import android.util.Log
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.ImageBitmap
@@ -27,6 +28,33 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RadarSymbolsBenchmarkTest {
+    @Test fun symbolSheet() {
+        val bitmap = ImageBitmap(1340,800)
+        val native = android.graphics.Canvas(bitmap.asAndroidBitmap())
+        native.drawColor(0xff08141b.toInt())
+        val pen = android.graphics.Paint(1).apply { color = -1; textSize = 21f }
+        native.drawText("ATM-01   /   RC3   /   SYNTHETIC   /   1x   2x   4x   ·   neutral   0°   45°   90°   180°",30f,38f,pen)
+        AircraftSymbol.entries.forEachIndexed { i,symbol ->
+            val y = 90.0+i*81
+            native.drawText(symbol.name,30f,y.toFloat()+6,pen)
+            for (scale in listOf(1,2,4)) {
+                val marks = listOf(null,0.0,45.0,90.0,180.0).mapIndexed { n,angle ->
+                    RadarTargetMark(ScreenPoint(247.0 + (if (scale==4) 2 else scale-1)*365+n*72,y),
+                        symbol,angle,TrackState.CURRENT,n==4)
+                }
+                CanvasDrawScope().draw(Density(scale.toFloat()),LayoutDirection.Ltr,Canvas(bitmap),Size(1340f,800f)) {
+                    drawAircraftSymbols(marks)
+                }
+                for (mark in marks) assertTrue(bitmap.asAndroidBitmap().getPixel(mark.point.xPixels.toInt(),y.toInt()) != 0xff08141b.toInt() ||
+                    symbol in listOf(AircraftSymbol.UNKNOWN,AircraftSymbol.GROUND_VEHICLE))
+            }
+        }
+        val ctx = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+        ctx.cacheDir.resolve("symbols.png").outputStream().use {
+            check(bitmap.asAndroidBitmap().compress(android.graphics.Bitmap.CompressFormat.PNG,100,it))
+        }
+    }
+
     @Test
     fun paletteKeepsEmergencyRedAndIndicatesStaleAndLostData() {
         val mark = RadarTargetMark(ScreenPoint(0.0, 0.0), AircraftSymbol.AIRPLANE, null, TrackState.CURRENT, false)
