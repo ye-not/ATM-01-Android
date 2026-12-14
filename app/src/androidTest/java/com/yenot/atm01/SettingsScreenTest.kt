@@ -7,6 +7,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -52,6 +53,7 @@ class SettingsScreenTest {
             composeRule.onNodeWithText("CANCEL").performClick()
             waitForText("SETTINGS")
             open()
+            section("UNITS")
             choose("Distance: NM", "KM")
             pressBack()
             waitForText("SETTINGS")
@@ -68,6 +70,7 @@ class SettingsScreenTest {
     fun metricRangeStepsAndBoundariesUseTheSavedMetricScale() = withSettings {
         ActivityScenario.launch(MainActivity::class.java).use {
             open()
+            section("UNITS")
             choose("Distance: NM", "KM")
             composeRule.onNodeWithText("APPLY").performClick()
             waitForText("80 KM")
@@ -87,11 +90,14 @@ class SettingsScreenTest {
     fun appliesAllUnitsAndWindowChoiceAndPersistsUntilConfirmedReset() = withSettings { repository ->
         ActivityScenario.launch(MainActivity::class.java).use {
             open()
+            section("UNITS")
             choose("Distance: NM", "KM")
             choose("Altitude: AUTO", "M")
             choose("Speed: KT", "KMH")
             choose("Vertical speed: FPM", "MPS")
+            section("RADAR")
             choose("Initial range: 80 KM", "40 KM")
+            section("SYSTEM")
             composeRule.onNodeWithText("Fullscreen").performScrollTo().performClick()
             composeRule.onNodeWithText("APPLY").performClick()
             waitForText("80 KM")
@@ -155,6 +161,8 @@ class SettingsScreenTest {
     private fun clickControl(description: String) {
         composeRule.onNodeWithContentDescription(description).performClick()
     }
+
+    private fun section(name: String) { composeRule.onNodeWithTag("settings-$name").performScrollTo().performClick() }
 
     private fun open() {
         waitForText("SETTINGS")

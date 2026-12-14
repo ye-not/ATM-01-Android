@@ -98,8 +98,10 @@ internal class LiveAdapter(
             val reply = http.get(url, secret)
             val received = now()
             if (reply.status == 200) {
-                val aircraft = decodeAircraft(reply.body, provider, received)
-                DataSourceEvent.Snapshot(AircraftSnapshot(info.id, query, aircraft, received))
+                var generated: java.time.Instant? = null
+                val aircraft = decodeAircraft(reply.body, provider, received) { generated = it }
+                DataSourceEvent.Snapshot(AircraftSnapshot(info.id, query, aircraft, received, generated = generated,
+                    httpDate = reply.date.takeIf { it > 0 }?.let(java.time.Instant::ofEpochMilli)))
             } else failure(when (reply.status) {
                 401, 403 -> DataSourceErrorType.AUTHENTICATION
                 408, 504 -> DataSourceErrorType.TIMEOUT

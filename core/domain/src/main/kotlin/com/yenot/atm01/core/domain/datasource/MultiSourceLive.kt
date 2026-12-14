@@ -88,7 +88,7 @@ class MultiSourceLive(
                                     icao24 = identity.icao24?.lowercase()
                                 ))
                             }
-                            DataSourceEvent.Snapshot(data.copy(sourceId = info.id, aircraft = aircraft))
+                            DataSourceEvent.Snapshot(data.copy(sourceId = info.id, aircraft = aircraft, provider = provider))
                         }
                     }
                     send(provider to batch)

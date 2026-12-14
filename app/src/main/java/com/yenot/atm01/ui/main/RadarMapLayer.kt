@@ -3,7 +3,10 @@ package com.yenot.atm01.ui.main
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.*
+import androidx.compose.ui.graphics.drawscope.withTransform
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -56,31 +59,42 @@ internal fun RadarMapLayer(
             }
         }
     }
-    val drawings = remember(lifecycle, geometry, tiles) { mutableStateListOf<MapDrawing>() }
-    LaunchedEffect(lifecycle, geometry, tiles) {
+    val view = rememberUpdatedState(geometry)
+    var prepared by remember(tiles,lifecycle) { mutableStateOf<Pair<RadarGeometry,List<MapDrawing>>?>(null) }
+    LaunchedEffect(lifecycle, tiles) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            if (tiles.openFreeMap) kotlinx.coroutines.delay(100)
-            for (attempt in 0..2) {
-                val wait = tiles.retryInMs
-                if (wait > 0) kotlinx.coroutines.delay(wait)
-                drawings.clear()
-                tiles.load(geometry, profile).collect { features ->
-                    val drawing = withContext(Dispatchers.Default) { geometry.prepareDrawing(features) }
-                    ensureActive()
-                    if (drawing.fills.isNotEmpty() || drawing.lines.isNotEmpty() ||
-                        drawing.points.isNotEmpty() || drawing.labels.isNotEmpty()) drawings.add(drawing)
+            val views = snapshotFlow { view.value }
+            val decoded = MutableStateFlow<List<List<MapFeature>>>(emptyList())
+            launch { tiles.window(views).collect { decoded.value = it } }
+            try {
+                views.combine(decoded) { g, data -> g to data }.conflate().collect { (g,data) ->
+                    if (data.isNotEmpty()) {
+                        val paths = withContext(Dispatchers.Default) { data.map { g.prepareDrawing(it) } }
+                        ensureActive()
+                        prepared = g to paths
+                    } else if (tiles.status.state != "LOADING") prepared = null
                 }
-                if (!tiles.openFreeMap || tiles.retryInMs == 0L) break
-            }
+            } finally { prepared = null }
         }
     }
-    // Keep a stable list for the entire draw even if more tiles arrive.
-    val frame = drawings.toList()
-    if (frame.isEmpty()) return
+    val (base,frame) = prepared ?: return
+    val origin = geometry.toScreen(base.projection.center) ?: return
+    // Align the centre and local north of the interim frame until exact AEQD is ready.
+    val arc = com.yenot.atm01.core.domain.geo.SphericalGeodesy.inverse(
+        base.projection.center,geometry.projection.center)
+    val rotation = ((arc.finalAzimuthDegrees ?: 0.0) - (arc.initialAzimuthDegrees ?: 0.0)).toFloat()
+    val scale = (geometry.viewport.pixelsPerMeter / base.viewport.pixelsPerMeter).toFloat()
     val ink = remember { android.graphics.Paint(1).apply { color = 0xff89a5a2.toInt() } }
     Canvas(modifier.testTag("radarMapLayer")) {
-        if (clip == null) drawTiles(frame, profile, ink)
-        else clipPath(clip) { drawTiles(frame, profile, ink) }
+        fun androidx.compose.ui.graphics.drawscope.DrawScope.paintFrame() {
+            withTransform({
+                translate(origin.xPixels.toFloat(),origin.yPixels.toFloat())
+                rotate(rotation,Offset.Zero)
+                scale(scale,scale,Offset.Zero)
+                translate(-base.viewport.center.xPixels.toFloat(),-base.viewport.center.yPixels.toFloat())
+            }) { drawTiles(frame,profile,ink) }
+        }
+        if (clip == null) paintFrame() else clipPath(clip) { paintFrame() }
     }
 }
 

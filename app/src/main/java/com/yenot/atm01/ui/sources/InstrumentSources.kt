@@ -122,7 +122,7 @@ internal class InstrumentSources(
             is SourceAction.StartLive -> {
                 stop()
                 val session = action.session
-                val tracker = AircraftTracker(session.live.info.id, policy)
+                val tracker = AircraftTracker(session.live.info.id, policy.copy(liveIntervals = session.intervals))
                 events?.bind(tracker, DataSourceType.LIVE)
                 val clock = tracker::motionTime
                 val label = if (action.synthetic) "LIVE · TEST DATA" else "LIVE"

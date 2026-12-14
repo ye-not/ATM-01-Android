@@ -41,6 +41,7 @@ import com.yenot.atm01.data.live.*
 import com.yenot.atm01.core.domain.datasource.AircraftQuery
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -79,9 +80,9 @@ class MainScreenViewModel internal constructor(
 
     private val dispatcher: CommandDispatcher = DefaultCommandDispatcher(listOf(RadarCommandHandler()))
     private val radarStateMutex = Mutex()
-    internal val events = eventContext?.let { com.yenot.atm01.data.EventDesk(it,viewModelScope,settings) }
+    internal val events = eventContext?.let { com.yenot.atm01.data.EventDesk(it,viewModelScope,settings) { state.value.radar } }
     private val sources = readRecording?.let { loader ->
-        val queries = state.map {
+        val queries = state.filter { approach?.isActive != true }.map {
             val center = it.radar.navigation.center
             AircraftQuery(center.latitudeDegrees, center.longitudeDegrees, it.radar.rangeMeters)
         }.distinctUntilChanged()
@@ -252,9 +253,37 @@ class MainScreenViewModel internal constructor(
         )
     }
 
+    @Volatile private var approach: Job? = null
+
+    private fun RadarUiState.beginFollow(): RadarUiState {
+        if (!canFollow) return copy(followEnabled = false)
+        val start = navigation.center
+        val geodesy = com.yenot.atm01.core.domain.geo.SphericalGeodesy
+        approach?.cancel()
+        approach = viewModelScope.launch(Dispatchers.Default) {
+            val began = System.nanoTime()
+            do {
+                kotlinx.coroutines.delay(16)
+                val t = ((System.nanoTime() - began) / 420_000_000.0).coerceIn(0.0,1.0)
+                radarStateMutex.withLock {
+                    val current = mutableState.value
+                    val radar = current.radar
+                    if (!radar.followEnabled || radar.selectedTrackKey != selectedTrackKey) return@launch
+                    val end = radar.centerOnSelection().navigation.center
+                    val arc = geodesy.inverse(start,end)
+                    val point = if (t >= 1.0 || arc.initialAzimuthDegrees == null) end else
+                        geodesy.direct(start,requireNotNull(arc.initialAzimuthDegrees),arc.distanceMeters*t*t*(3-2*t)).destination
+                    if (t >= 1.0) approach = null
+                    mutableState.value = current.copy(radar = radar.copy(navigation = radar.navigation.copy(center = point)))
+                }
+            } while (t < 1)
+        }
+        return copy(followEnabled = true)
+    }
+
     internal suspend fun updateFollowCenter() = radarStateMutex.withLock {
         val current = mutableState.value
-        if (current.radar.followEnabled) mutableState.value = current.copy(radar = current.radar.centerOnSelection())
+        if (current.radar.followEnabled && approach?.isActive != true) mutableState.value = current.copy(radar = current.radar.centerOnSelection())
     }
 
     private fun RadarUiState.centerOnSelection(): RadarUiState {
@@ -291,8 +320,7 @@ class MainScreenViewModel internal constructor(
 
     private fun RadarUiState.select(key: TrackKey): RadarUiState {
         val selected = copy(selectedTrackKey = key, lastLostAircraft = null)
-        return if (selected.canFollow) selected.copy(followEnabled = true).centerOnSelection()
-            else selected.copy(followEnabled = false)
+        return selected.copy(followEnabled = followEnabled && key == selectedTrackKey)
     }
 
     private suspend fun applyRadarSettings(settings: InstrumentSettings) = radarStateMutex.withLock {
@@ -402,6 +430,13 @@ class MainScreenViewModel internal constructor(
                     }
                     pending = draft.copy(clearCache = false)
                 }
+                if (draft.rulesDraft != null) {
+                    if (events?.save(draft.rulesDraft) != true) {
+                        partial("Event preferences not saved. HOME skipped.")
+                        return@launch
+                    }
+                    pending = pending.copy(rulesDraft = null)
+                }
                 val homeCommand = when (draft.homeAuto) {
                     true -> Place.Locate
                     false -> Place.ManualHome(requireNotNull(draft.manualHome))
@@ -503,7 +538,7 @@ class MainScreenViewModel internal constructor(
 
                 ControlCommand.Radar.ToggleFollow -> when {
                     radar.followEnabled -> radar.copy(followEnabled = false)
-                    radar.canFollow -> radar.copy(followEnabled = true).centerOnSelection()
+                    radar.canFollow -> radar.beginFollow()
                     else -> return@withLock CommandResult.Rejected("Selected aircraft cannot be followed")
                 }
 
@@ -511,7 +546,7 @@ class MainScreenViewModel internal constructor(
                     val desk = events ?: return@withLock CommandResult.Unsupported
                     if (desk.current.value?.session != command.session || command.key !in radar.airspace.targets)
                         return@withLock CommandResult.Rejected("Aircraft no longer available")
-                    val result = applyCommandState(current, radar.select(command.key).copy(openSite = null))
+                    val result = applyCommandState(current, radar.select(command.key).copy(openSite = null).beginFollow())
                     if (result == CommandResult.Executed) desk.panel.value = null
                     return@withLock result
                 }
@@ -578,6 +613,7 @@ class MainScreenViewModel internal constructor(
         if (!startupRangeResolved && radar.rangeMeters != current.radar.rangeMeters) {
             zoomChangedBeforeStartupRange = true
         }
+        if (!radar.followEnabled) approach?.cancel()
         mutableState.value = current.copy(radar = radar)
         return CommandResult.Executed
     }

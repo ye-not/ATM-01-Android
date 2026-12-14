@@ -15,6 +15,7 @@ internal data class SettingsDraft(
     val homeLat: String = "",
     val homeLon: String = "",
     val clearCache: Boolean = false,
+    val rulesDraft: com.yenot.atm01.core.domain.events.EventOptions? = null,
     val latitude: String = values.observationCenter?.latitudeDegrees?.editCoordinate().orEmpty(),
     val longitude: String = values.observationCenter?.longitudeDegrees?.editCoordinate().orEmpty(),
     val historyDays: String = values.historyRetention.toDays().toString(),

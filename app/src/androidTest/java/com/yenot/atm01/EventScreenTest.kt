@@ -29,6 +29,48 @@ class EventScreenTest {
         }
     }
 
+    @Test fun settingsDraftSections() {
+        val vm = ui.runOnIdle { ViewModelProvider(ui.activity)[MainScreenViewModel::class.java] }
+        val desk = requireNotNull(vm.events)
+        ui.waitUntil(5000) { desk.options.value != null }
+        val before = desk.options.value
+        click("SETTINGS")
+        fun section(name: String) = ui.onNodeWithTag("settings-$name").performScrollTo().performClick()
+        section("EVENTS")
+        capture("settings")
+        section("SOUND")
+        ui.onNodeWithText("SIM SOUND",substring = true).performClick()
+        section("HISTORY")
+        click("3 d")
+        section("UNITS")
+        click("CANCEL")
+        ui.runOnIdle { check(desk.options.value == before) }
+    }
+
+    @Test fun replayHistoryCanBePlottedWithoutChangingRadar() {
+        val vm = ui.runOnIdle { ViewModelProvider(ui.activity)[MainScreenViewModel::class.java] }
+        val desk = requireNotNull(vm.events)
+        ui.runOnIdle { vm.controlSource(SourceAction.StartReplay(com.yenot.atm01.ui.sources.BuiltInRecording.SYNTHETIC_DEMO)) }
+        try {
+            ui.waitUntil(15000) { vm.state.value.radar.airspace.targets.size == 3 && desk.current.value != null }
+            val key = vm.state.value.radar.airspace.targets.keys.first()
+            val session = requireNotNull(desk.current.value).session
+            val track = key.kind.name + ":" + key.value
+            ui.waitUntil(15000) { runBlocking { desk.points(session,track,Long.MAX_VALUE,60000L).size >= 2 } }
+            runBlocking { vm.dispatch(com.yenot.atm01.core.domain.control.CommandRequest(
+                com.yenot.atm01.core.domain.control.ControlCommand.Radar.SelectTrack(key),
+                com.yenot.atm01.core.domain.control.InputOrigin.TOUCHSCREEN,java.time.Instant.now())) }
+            val original = vm.state.value.radar.navigation
+            click("HISTORY")
+            ui.waitUntil(5000) { ui.onAllNodesWithText("BARO ",substring = true).fetchSemanticsNodes().isNotEmpty() }
+            click("1 MIN")
+            click("PLOT")
+            click("RETURN")
+            click("CLOSE")
+            check(vm.state.value.radar.navigation == original)
+        } finally { ui.runOnIdle { vm.controlSource(SourceAction.Stop) } }
+    }
+
     @Test fun denseImpulseSwitch() {
         val vm = ui.runOnIdle { ViewModelProvider(ui.activity)[MainScreenViewModel::class.java] }
         val repo = ui.activity.instrumentRepository
@@ -84,9 +126,27 @@ class EventScreenTest {
         ui.waitUntil(5000) { ui.onAllNodesWithText("HISTORY ·",substring=true).fetchSemanticsNodes().isNotEmpty() }
         ui.waitUntil(5000) { ui.onAllNodesWithText("BARO ",substring=true).fetchSemanticsNodes().size >= 2 }
         capture("events")
+        ui.onNodeWithText("PLOT").performScrollTo().performClick()
+        ui.waitUntil(5000) { ui.onAllNodesWithText("RETURN").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("RETURN").assertIsDisplayed()
+        val instrument = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+        if (androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("captures") == "yes") {
+            ui.waitForIdle()
+            ui.activity.cacheDir.resolve("history.png").outputStream().use {
+                instrument.uiAutomation.takeScreenshot().compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)
+            }
+        }
+        click("RETURN")
         click("SELECT + FOLLOW")
         val vm = ui.runOnIdle { ViewModelProvider(ui.activity)[MainScreenViewModel::class.java] }
         ui.waitUntil(5000) { vm.state.value.radar.followEnabled && vm.state.value.radar.selectedTrackKey != null }
+        ui.waitUntil(5000) { vm.state.value.radar.navigation.center != vm.state.value.radar.navigation.reference }
+        click("STOP FOLLOW")
+        ui.waitUntil(5000) { !vm.state.value.radar.followEnabled }
+        capture("card")
+        click("FOLLOW")
+        ui.waitUntil(5000) { vm.state.value.radar.followEnabled && vm.state.value.radar.navigation.center != vm.state.value.radar.navigation.reference }
+        capture("follow")
         click("WATCHLIST")
         val desk = requireNotNull(vm.events)
         val before = requireNotNull(desk.options.value)

@@ -295,7 +295,8 @@ private fun RadarScope(
         state.filters.hiddenTracks(airspace.targets, selection, confirmedEmergencies)
     }
     var prepared by remember(motionTime, sourceId) { mutableStateOf<PublishedRadarTargets?>(null) }
-    LaunchedEffect(lifecycle, geometry, airspace, motionTime, confirmedEmergencies, tagMode, vectorMode, selection, units, style, testData, hiddenTracks) {
+    var creditHeight by remember(mapTiles,state.mapProfile) { androidx.compose.runtime.mutableIntStateOf(0) }
+    LaunchedEffect(creditHeight,lifecycle, geometry, airspace, motionTime, confirmedEmergencies, tagMode, vectorMode, selection, units, style, testData, hiddenTracks) {
         if (geometry == null || airspace.targets.isEmpty()) {
             prepared = null
             return@LaunchedEffect
@@ -314,7 +315,7 @@ private fun RadarScope(
                         val visibleMarks = if (hiddenTracks.isEmpty()) marks else marks.filterNot { it.key in hiddenTracks }
                         val view = TagPresentation(visibleMarks, airspace, geometry.viewport)
                         val tags = if (tagMode == DataTagMode.OFF && selection == null) null else
-                            PreparedAircraftTags.prepare(view, tagMode, units, style, previous?.tags, testData, selection)
+                            PreparedAircraftTags.prepare(view, tagMode, units, style, previous?.tags, testData, selection,creditHeight.toDouble())
                         PublishedRadarTargets(geometry, airspace, targets, view, tags, vectorMode, selection, hiddenTracks, (previous?.sequence ?: 0L) + 1L)
                     }
                     ensureActive()
@@ -334,6 +335,23 @@ private fun RadarScope(
         it.airspace.emergencies.keys == confirmedEmergencies }
     val marks = published?.presentation?.marks.orEmpty()
     val tags = published?.takeIf { it.selection == selection }?.tags?.takeIf { it.mode == tagMode && it.units == units && it.style == style }
+    val desk = LocalEventDesk.current
+    LaunchedEffect(published, tags) {
+        val owner = desk?.current?.value
+        if (owner != null && !owner.persistent && published != null && owner.source == sourceId) {
+            val visible = marks.mapTo(hashSetOf()) { it.key }
+            val tagged = tags?.placements.orEmpty().mapTo(hashSetOf()) { it.input.key }
+            desk.frame.value = FrameReport(java.time.Instant.now(),published.airspace.targets.mapValues { (key,track) ->
+                when {
+                    key in hiddenTracks -> "FILTERED"
+                    track.positionObservation == null -> "MISSING POSITION"
+                    key !in visible -> "OUTSIDE VIEW"
+                    key in tagged -> "VISIBLE TAG"
+                    else -> "VISIBLE · NO TAG"
+                }
+            })
+        }
+    }
     val vectorsVisible = published?.vectorMode == vectorMode && vectorMode != RadarVectorMode.OFF
     val tapRadius = with(androidx.compose.ui.platform.LocalDensity.current) { 18.dp.toPx() }
     val chart = rememberChart(geometry, state.mapProfile)
@@ -370,7 +388,7 @@ private fun RadarScope(
                     append(" Data from ")
                     link("OpenStreetMap", "https://www.openstreetmap.org/copyright")
                 },
-                    Modifier.align(Alignment.BottomStart).background(AtmColors.RadarBackground).padding(2.dp),
+                    Modifier.align(Alignment.BottomStart).onSizeChanged { creditHeight = it.height }.background(AtmColors.RadarBackground).padding(2.dp),
                     color = AtmColors.TextSecondary, style = AtmTypography.InstrumentLabel)
             }
             RadarGrid(viewport, Modifier.matchParentSize())
@@ -472,7 +490,7 @@ private fun RadarLabel(text: String, x: Double, y: Double, cardinal: Boolean = f
 }
 
 @Composable
-private fun RadarGrid(viewport: RadarViewport, modifier: Modifier) {
+internal fun RadarGrid(viewport: RadarViewport, modifier: Modifier) {
     Canvas(modifier) {
         val center = Offset(viewport.center.xPixels.toFloat(), viewport.center.yPixels.toFloat())
         val radius = viewport.outerRadiusPixels.toFloat()

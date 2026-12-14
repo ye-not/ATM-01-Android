@@ -12,6 +12,8 @@ import com.yenot.atm01.core.domain.datasource.DataSourceStatus
 import com.yenot.atm01.core.domain.datasource.DataSourceType
 import com.yenot.atm01.core.domain.events.*
 import com.yenot.atm01.core.domain.events.EmergencyCategory
+import com.yenot.atm01.core.domain.radar.AlertRadius
+import com.yenot.atm01.core.model.GeoPoint
 import com.yenot.atm01.core.domain.radar.RadarFilters
 import com.yenot.atm01.core.model.Aircraft
 import com.yenot.atm01.core.model.AircraftFlight
@@ -94,6 +96,57 @@ class AircraftTrackerTest {
         assertTrue(local.alerts.isEmpty())
         assertTrue(local.entries.filter { it.topic == Topic.EMERGENCY }.all { it.id == remote.id })
         assertTrue(journal.frame(AirspaceSnapshot.NO_SOURCE,clock.utc).alerts.isEmpty())
+    }
+
+    @Test fun alertRadiusControlsOnlyLocalSignals() = runTest {
+        send(aircraft("a","abcdef").copy(squawk = "7700"))
+        val journal = Journal(DataSourceType.SIMULATOR,SOURCE)
+        val delta = journal.frame(current,clock.utc)
+        val home = GeoPoint(50.0,37.0)
+        val muted = delta.forAlerts(AlertRadius.OFF,home,current)
+        assertTrue(muted.alerts.isEmpty())
+        assertEquals(delta.entries,muted.entries)
+        assertEquals(1,delta.forAlerts(AlertRadius.NM_25,home,current).alerts.size)
+        assertTrue(delta.forAlerts(AlertRadius.NM_25,GeoPoint(52.0,37.0),current).alerts.isEmpty())
+        val remote = Journal(DataSourceType.SIMULATOR,SOURCE,global = GlobalEmergencyChannel { current.emergencies.values.toList() })
+        assertEquals(1,remote.frame(current,clock.utc).forAlerts(AlertRadius.OFF,home,current).alerts.size)
+        assertTrue(journal.frame(current,clock.utc).alerts.isEmpty())
+    }
+
+    @Test fun clockNeedsIndependentAdvancingEvidence() {
+        val oldData = Receipt(UTC,0,0,0,0,0,0,0,UTC.minusSeconds(144000),UTC)
+        assertFalse(oldData.checked(null).clockError)
+        assertFalse(oldData.copy(at=UTC.plusSeconds(20),server=UTC.plusSeconds(20)).checked(oldData).clockError)
+        assertFalse(oldData.copy(at=UTC.plusSeconds(144000)).checked(oldData).clockError)
+    }
+
+    @Test fun liveBoundariesAndReceipt() = runTest {
+        for (interval in listOf(10L,15L,20L,30L,60L)) {
+            val policy = TrackingPolicy(seconds(10),seconds(20),seconds(40),1000,
+                liveIntervals = mapOf("p" to interval*1000))
+            val time = ManualClock()
+            val live = AircraftTracker(SOURCE,policy,time)
+            val fix = aircraft().copy(providerId="p")
+            suspend fun feed(vararg rows: Aircraft) = live.accept(DataSourceEvent.Snapshot(
+                AircraftSnapshot(SOURCE,query,rows.toList(),time.utc,provider="p",httpDate=time.utc.plusSeconds(144000))))
+            time.moveTo(interval+4)
+            feed(fix)
+            assertEquals(TrackState.CURRENT,live.snapshots.value.targets.values.single().state)
+            time.moveTo(interval+5)
+            val first = aircraft("old").copy(providerId="p")
+            feed(fix,first,aircraft("future",positionTime=999).copy(providerId="p"),aircraft("none",positionTime=null).copy(providerId="p"))
+            val response = live.responses.getValue("p")
+            assertEquals(listOf(4,1,1,1,1),listOf(response.received,response.accepted,response.future,response.duplicates,response.missing))
+            assertTrue(response.clockError)
+            assertEquals(TrackState.STALE,live.snapshots.value.targets.getValue(local("old")).state)
+            assertEquals(seconds(10),policy.forProvider("p").extrapolateFor)
+            time.moveTo(interval*3)
+            live.advanceTime()
+            assertEquals(TrackState.LOST,live.snapshots.value.targets.getValue(local("old")).state)
+            time.moveTo(interval*6)
+            live.advanceTime()
+            assertFalse(local("old") in live.snapshots.value.targets)
+        }
     }
 
     private val clock = ManualClock()

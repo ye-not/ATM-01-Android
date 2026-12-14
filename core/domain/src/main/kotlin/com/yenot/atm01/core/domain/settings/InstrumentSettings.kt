@@ -26,7 +26,7 @@ data class InstrumentSettings(
     val immersiveMode: Boolean = true,
     val keepScreenOn: Boolean = true,
     val radar: RadarPreferences = RadarPreferences(),
-    val mapProfile: com.yenot.atm01.core.domain.maps.MapProfile = com.yenot.atm01.core.domain.maps.MapProfile.OFF,
+    val mapProfile: com.yenot.atm01.core.domain.maps.MapProfile = com.yenot.atm01.core.domain.maps.MapProfile.NAV,
     val cacheMiB: Int = 512,
     val vectorAnimation: Boolean = true
 ) {

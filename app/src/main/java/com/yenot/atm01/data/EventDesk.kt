@@ -49,7 +49,9 @@ private object EventPreferences {
 }
 
 internal class EventDesk(private val context: Context, private val scope: CoroutineScope,
-                         private val settings: StateFlow<InstrumentSettings?>) {
+                         private val settings: StateFlow<InstrumentSettings?>,
+                         private val radar: () -> com.yenot.atm01.ui.main.RadarUiState) {
+    val frame = MutableStateFlow<com.yenot.atm01.ui.main.FrameReport?>(null)
     val panel = MutableStateFlow<String?>(null)
     val options = MutableStateFlow<EventOptions?>(null)
     val fault = MutableStateFlow("")
@@ -104,15 +106,15 @@ internal class EventDesk(private val context: Context, private val scope: Corout
         } catch (_: Exception) { incident("RULES NOT SAVED"); false }
     }
 
-    suspend fun rows(since: Long, topic: Topic?, track: String?) = withContext(Dispatchers.IO) {
+    suspend fun rows(since: Long, topic: Topic?, track: String?, offset: Int = 0) = withContext(Dispatchers.IO) {
         var result = 0 to emptyList<Record>()
-        guarded { result = db.list(since,topic,track,current.value?.session.orEmpty()) }
+        guarded { result = db.list(since,topic,track,current.value?.session.orEmpty(),offset) }
         result
     }
 
-    suspend fun points(session: String, track: String) = withContext(Dispatchers.IO) {
+    suspend fun points(session: String, track: String, before: Long, span: Long) = withContext(Dispatchers.IO) {
         var result = emptyList<Sample>()
-        guarded { result = db.history(session,track,System.currentTimeMillis()-retention.toMillis()) }
+        guarded { result = db.history(session,track,System.currentTimeMillis()-retention.toMillis(),before,span) }
         result
     }
 
@@ -131,7 +133,9 @@ internal class EventDesk(private val context: Context, private val scope: Corout
                     last = now
                     val delta = owner.frame(frame,now,options.value?.rules.orEmpty())
                     if (type != DataSourceType.LIVE) scenarioHigh = maxOf(scenarioHigh,now)
-                    publish(owner,delta,quiet || now <= silentThrough)
+                    val panel = radar()
+                    publish(owner,delta.forAlerts(panel.alertRadius,panel.navigation.reference,frame),
+                        quiet || now <= silentThrough)
                     quiet = false
                 }
             }
@@ -141,6 +145,7 @@ internal class EventDesk(private val context: Context, private val scope: Corout
     @Synchronized fun stop() {
         current.value?.let { publish(it,it.stop(last),true) }
         current.value = null
+        frame.value = null
         live.value = emptyList()
         notice?.cancel()
         banner.value = null

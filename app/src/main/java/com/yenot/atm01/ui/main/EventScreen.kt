@@ -23,8 +23,8 @@ import java.time.temporal.ChronoUnit
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private val LocalEventActions = staticCompositionLocalOf<((Radar) -> Unit)?> { null }
-private val LocalEventDesk = staticCompositionLocalOf<EventDesk?> { null }
+internal val LocalEventActions = staticCompositionLocalOf<((Radar) -> Unit)?> { null }
+internal val LocalEventDesk = staticCompositionLocalOf<EventDesk?> { null }
 
 @Composable internal fun EventHost(vm: MainScreenViewModel, content: @Composable () -> Unit) {
     val scope = rememberCoroutineScope()
@@ -88,7 +88,7 @@ private fun Entry.record() = Record(id,session,mode.name,source,track,topic.name
         when (tab.value) {
             "EVENTS" -> Events(desk,settings,key,radar,owner?.session,send)
             "HISTORY" -> if (owner?.persistent == true && session != null && key != null)
-                History(desk,session,key,settings) else Text("Select a SIM or REPLAY aircraft. LIVE storage unavailable.")
+                History(desk,session,key,settings,owner?.mode?.name.orEmpty()) else Text("Select a SIM or REPLAY aircraft. LIVE storage unavailable.")
             else -> options?.let { Rules(tab.value,it,target,send) } ?: Text("Reading settings…")
         }
     }
@@ -102,35 +102,43 @@ private fun Entry.record() = Record(id,session,mode.name,source,track,topic.name
     var one by remember { mutableStateOf(false) }
     var total by remember { mutableIntStateOf(0) }
     var rows by remember { mutableStateOf(emptyList<Record>()) }
-    LaunchedEffect(topic,period,one) {
+    var page by remember(topic,period,one) { mutableIntStateOf(0) }
+    var more by remember { mutableStateOf(false) }
+    LaunchedEffect(topic,period,one,page) {
         while (true) {
             val now = Instant.now()
             val since = when (period) {
                 1 -> now.truncatedTo(ChronoUnit.DAYS)
                 2 -> now.minus(7,ChronoUnit.DAYS)
+                3 -> now.minus(90,ChronoUnit.DAYS)
                 else -> now.minus(1,ChronoUnit.DAYS)
             }
-            val saved = desk.rows(since.toEpochMilli(),topic,key.takeIf { one })
+            val saved = desk.rows(since.toEpochMilli(),topic,key.takeIf { one },page*200)
             val active = desk.live.value.filter { (topic == null || it.topic == topic) &&
                 (!one || key == it.track) && it.updated >= since }.map { it.record() }
-            rows = active + saved.second
+            more = saved.second.size > 200
+            rows = (if (page == 0) active else emptyList()) + saved.second.take(200)
             selected = selected?.let { old -> rows.firstOrNull { it.id == old.id && it.revision == old.revision } }
             total = active.distinctBy { it.id }.size + saved.first
             delay(1500)
         }
     }
-    Row {
+    Row(Modifier.horizontalScroll(rememberScrollState())) {
         for (t in listOf(null) + Topic.entries) TextButton(onClick = { topic = t; selected = null }) {
             Text(t?.let { "· " + it.name } ?: "ALL",color = if (topic == t) AtmColors.Primary else AtmColors.TextSecondary)
         }
         if (key != null) TextButton(onClick = { one = !one; selected = null }) { Text(if (one) "ONE AC" else "ALL AC") }
-        listOf("24 H","TODAY UTC","7 DAYS").forEachIndexed { index, text ->
+        listOf("24 H","TODAY UTC","7 DAYS","90 D").forEachIndexed { index, text ->
             TextButton(onClick = { period = index; selected = null }) {
                 Text(text,color = if (period == index) AtmColors.Primary else AtmColors.TextSecondary)
             }
         }
     }
-    Text("$total episodes · latest 200 stored rows · period by save time · scenario times UTC")
+    Row {
+        Text("$total episodes · page ${page+1} · period by save time · scenario times UTC")
+        if (page > 0) TextButton(onClick = { page--; selected = null }) { Text("NEWER EVENTS") }
+        if (more) TextButton(onClick = { page++; selected = null }) { Text("OLDER EVENTS") }
+    }
     Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         LazyColumn(Modifier.weight(1f)) {
             if (rows.isEmpty()) item { Text("No matching events") }
@@ -161,25 +169,41 @@ private fun Entry.record() = Record(id,session,mode.name,source,track,topic.name
                         }
                     }
                 }
-                if (r.track.isNotEmpty() && r.mode != "LIVE") History(desk,r.session,r.track,settings)
+                if (r.track.isNotEmpty() && r.mode != "LIVE") History(desk,r.session,r.track,settings,r.mode)
             }
         }
     }
 }
 
-@Composable private fun History(desk: EventDesk, session: String, key: String, settings: InstrumentSettings) {
-    val samples by produceState<List<Sample>>(emptyList(),session,key) {
+@Composable private fun History(desk: EventDesk, session: String, key: String, settings: InstrumentSettings, mode: String) {
+    var span by remember(session,key) { mutableLongStateOf(Long.MAX_VALUE) }
+    var before by remember(session,key,span) { mutableLongStateOf(Long.MAX_VALUE) }
+    var showing by remember(session,key,span,before) { mutableStateOf<List<Sample>?>(null) }
+    val batch by produceState<List<Sample>>(emptyList(),session,key,span,before) {
         while (true) {
-            value = desk.points(session,key)
+            value = desk.points(session,key,before,span)
             delay(2500)
         }
     }
-    Text("HISTORY · $key · last 500 fixes · UTC · gaps > 10 s",color = AtmColors.Primary)
+    val samples = batch.take(500)
+    val gap = historyGap(samples,mode)
+    Text("HISTORY · $key · UTC · ${mode} · gap > ${gap} ms",color = AtmColors.Primary)
+    Row(Modifier.horizontalScroll(rememberScrollState())) {
+        for ((label,time) in listOf("1 MIN" to 60000L,"15 MIN" to 900000L,"1 H" to 3600000L,"ALL" to Long.MAX_VALUE)) {
+            TextButton(onClick = { span = time }) {
+                Text(label,color = if (span == time) AtmColors.Primary else AtmColors.TextSecondary)
+            }
+        }
+        TextButton(onClick = { showing = samples },enabled = samples.isNotEmpty()) { Text("PLOT") }
+        if (batch.size > 500) TextButton(onClick = { before = samples.last().time }) { Text("OLDER") }
+        if (before != Long.MAX_VALUE) TextButton(onClick = { before = Long.MAX_VALUE }) { Text("LATEST") }
+    }
+    showing?.let { HistoryRadar(it,key,settings.altitudeUnit,historyGap(it,mode)) { showing = null } }
     LazyColumn {
         if (samples.isEmpty()) item { Text("No retained observations") }
         items(samples.size) { i ->
             val p = samples[i]
-            if (i > 0 && samples[i-1].time-p.time > 10000) Text("— GAP —",color = AtmColors.Caution)
+            if (i > 0 && samples[i-1].time-p.time > gap) Text("— GAP —",color = AtmColors.Caution)
             Text("${utc(p.time)}   %.5f, %.5f   ".format(java.util.Locale.ROOT,p.lat,p.lon) +
                 eventHeight(p.baro,p.geo,settings.altitudeUnit))
         }
@@ -190,12 +214,12 @@ private fun eventHeight(baro: Double?, geo: Double?, unit: AltitudeUnit): String
     return com.yenot.atm01.core.domain.units.height(baro,geo,unit)?.display() ?: "---"
 }
 
-@Composable private fun Rules(tab: String, options: EventOptions, target: com.yenot.atm01.core.model.Aircraft?,
-                              send: (Radar) -> Unit) {
+@Composable internal fun Rules(tab: String, options: EventOptions, target: com.yenot.atm01.core.model.Aircraft?,
+                              send: (Radar) -> Unit, draft: Boolean = false) {
     fun save(value: EventOptions) = send(Radar.EventPreferences(value))
     if (tab == "SOUND") {
         Column(Modifier.verticalScroll(rememberScrollState())) {
-            Text("Save on toggle · system information is silent · LIVE enabled by category")
+            Text(if (draft) "APPLY to save · SYSTEM silent" else "Save on toggle · system information is silent · LIVE enabled by category")
             for (topic in Topic.entries.filterNot { it == Topic.SYSTEM }) {
                 TextButton(onClick = { save(options.copy(audible = if (topic in options.audible)
                     options.audible - topic else options.audible + topic)) }) {
@@ -247,7 +271,7 @@ private fun eventHeight(baro: Double?, geo: Double?, unit: AltitudeUnit): String
             OutlinedTextField(name,{ name = it.take(48) },label = { Text("Display name") },singleLine = true)
             if (!valid) Text("Enter a valid unique value",color = AtmColors.Caution)
             Row {
-                Button(enabled = valid,onClick = { save(next) }) { Text("SAVE RULE") }
+                Button(enabled = valid,onClick = { save(next) }) { Text(if (draft) "ADD TO DRAFT" else "SAVE RULE") }
                 if (edit != null) TextButton(onClick = { edit = null }) { Text("CANCEL") }
             }
             if (special) OutlinedButton(onClick = { reset = true }) { Text("RESTORE FACTORY LIST") }

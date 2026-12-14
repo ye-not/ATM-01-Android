@@ -10,7 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 
-internal class HttpReply(val status: Int, val body: String = "", val retryAfter: String? = null)
+internal class HttpReply(val status: Int, val body: String = "", val retryAfter: String? = null, val date: Long = 0)
 
 internal fun interface AircraftHttp {
     suspend fun get(url: URL, apiKey: String?): HttpReply
@@ -50,7 +50,7 @@ internal class AircraftHttps(
                     }
                     bytes.toString("UTF-8")
                 } else ""
-                continuation.resume(HttpReply(status, body, connection.getHeaderField("Retry-After")))
+                continuation.resume(HttpReply(status, body, connection.getHeaderField("Retry-After"),connection.date))
             } catch (error: Exception) {
                 continuation.resumeWithException(error)
             } finally {

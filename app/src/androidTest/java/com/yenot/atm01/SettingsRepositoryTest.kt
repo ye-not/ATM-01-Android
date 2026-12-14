@@ -86,6 +86,10 @@ class SettingsRepositoryTest {
             }
             withStore(file) { repository ->
                 assertEquals(configured, repository.settings.first())
+                repository.update { configured.copy(mapProfile = com.yenot.atm01.core.domain.maps.MapProfile.OFF) }
+            }
+            withStore(file) { repository ->
+                assertEquals(com.yenot.atm01.core.domain.maps.MapProfile.OFF,repository.settings.first().mapProfile)
             }
         }
     }

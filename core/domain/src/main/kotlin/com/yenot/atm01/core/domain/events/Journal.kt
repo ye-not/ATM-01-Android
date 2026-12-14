@@ -54,10 +54,17 @@ data class EventOptions(
 
 data class Entry(val id: String, val topic: Topic, val mode: DataSourceType, val session: String,
                  val source: String, val track: String, val start: Instant, val updated: Instant,
-                 val status: String, val reason: String, val aircraft: Aircraft? = null, val revision: Int = 0)
+                 val status: String, val reason: String, val aircraft: Aircraft? = null, val revision: Int = 0, val global: Boolean = false)
 data class Fix(val track: String, val position: AircraftPosition, val source: String)
 data class Delta(val entries: List<Entry>, val fixes: List<Fix>, val alerts: List<Entry>,
                  val promotions: Map<String,String> = emptyMap())
+fun Delta.forAlerts(radius: com.yenot.atm01.core.domain.radar.AlertRadius,
+                    reference: GeoPoint, frame: AirspaceSnapshot): Delta {
+    if (alerts.none { it.topic == Topic.EMERGENCY && !it.global }) return this
+    val allowed = radius.matching(reference, frame.emergencies.values).mapTo(hashSetOf()) { it.trackKey.recordKey() }
+    return copy(alerts = alerts.filter { it.topic != Topic.EMERGENCY || it.global || it.track in allowed })
+}
+
 fun TrackKey.recordKey() = "${kind.name}:$value"
 
 /** Independent, already confirmed active episodes. No geographic query or second tracker. */
@@ -126,7 +133,7 @@ class Journal(val mode: DataSourceType, val source: String, val session: String 
                 val changed = old != null && topic == Topic.EMERGENCY && old.reason != reason
                 if (changed) entries += old!!.copy(status = "CHANGED",updated = at)
                 val entry = Entry(old?.id ?: UUID.randomUUID().toString(),topic,mode,session,source,track,
-                    old?.start ?: at,maxOf(old?.updated ?: at,at),status,reason,a,(old?.revision ?: 0) + if (changed) 1 else 0)
+                    old?.start ?: at,maxOf(old?.updated ?: at,at),status,reason,a,(old?.revision ?: 0) + if (changed) 1 else 0, global = topic == Topic.EMERGENCY && other != null)
                 if (entry != old) {
                     open[index] = entry
                     entries += entry
@@ -153,7 +160,7 @@ class Journal(val mode: DataSourceType, val source: String, val session: String 
             val row = Entry(old?.id ?: event.id.toString(),Topic.EMERGENCY,mode,session,source,track,
                 old?.start ?: event.firstObservedAt,event.lastObservedAt,"ACTIVE",reason,
                 Aircraft(event.identity,flight = AircraftFlight(event.callsign),sourceId = event.sourceId,
-                    receivedAt = event.lastObservedAt),(old?.revision ?: 0) + if (change) 1 else 0)
+                    receivedAt = event.lastObservedAt),(old?.revision ?: 0) + if (change) 1 else 0, global = true)
             open[index] = row
             entries += row
             if (old == null || change) alerts += row

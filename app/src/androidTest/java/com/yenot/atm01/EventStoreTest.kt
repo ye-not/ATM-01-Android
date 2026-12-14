@@ -38,6 +38,16 @@ class EventStoreTest {
                 it.prune(day.multipliedBy(90).toMillis(),day)
                 assertEquals(0,it.list(0,null).first)
             }
+            EventStore(dir).use {
+                it.save(owner,batch.copy(entries=List(250) { n -> row.copy(id="row$n") },fixes=List(720,::point)),0)
+                assertEquals(50,it.list(0,null,offset=200).second.size)
+                val page = it.history(owner.session,"track",-1)
+                assertEquals(501,page.size)
+                assertEquals(220,it.history(owner.session,"track",-1,page[499].time).size)
+                assertEquals(61,it.history(owner.session,"track",-1,span=60000L).size)
+                it.prune(day.multipliedBy(91).toMillis(),day)
+                it.prune(day.multipliedBy(91).toMillis(),day)
+            }
             EventStore(dir,65536).use {
                 it.save(owner,batch.copy(fixes=List(2000,::point)),0)
                 repeat(8) { _ -> it.prune(1,day) }

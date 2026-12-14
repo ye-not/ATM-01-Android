@@ -18,7 +18,7 @@ private val octal = Regex("[0-7]{4}")
 private val localTypes = setOf("adsb_other", "adsr_other", "tisb_other", "tisb_trackfile")
 private val adsbTypes = setOf("adsb_icao", "adsb_icao_nt", "adsb_other")
 
-internal fun decodeAircraft(body: String, provider: Provider, received: Instant): List<Aircraft> {
+internal fun decodeAircraft(body: String, provider: Provider, received: Instant, onTime: (Instant) -> Unit = {}): List<Aircraft> {
     try {
         return JsonReader(StringReader(body)).use { json ->
             var epoch: Double? = null
@@ -58,6 +58,7 @@ internal fun decodeAircraft(body: String, provider: Provider, received: Instant)
             val snapshot = Instant.ofEpochMilli(millis.roundToLong())
             val observations = rows?.mapNotNull { it.aircraft(snapshot, provider.id, received) } ?: throw InvalidPayload()
             if (observations.isEmpty() && rows.isNotEmpty()) throw InvalidPayload()
+            onTime(snapshot)
             observations
         }
     } catch (_: IOException) {

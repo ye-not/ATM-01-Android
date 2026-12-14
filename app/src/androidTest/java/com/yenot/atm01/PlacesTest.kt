@@ -128,6 +128,9 @@ class PlacesTest {
             ui.waitUntil(10000) { radar().places!=null && radar().airspace.targets.size==4 }
             val key = radar().airspace.targets.keys.first()
             send(vm,Radar.SelectTrack(key))
+            assertFalse(radar().followEnabled)
+            send(vm,Radar.ToggleFollow)
+            ui.waitUntil(5000) { radar().navigation.center == radar().selectedAircraft?.position?.coordinates }
             val center = radar().navigation.center
             val ref = radar().navigation.reference
             val range = radar().rangeMeters

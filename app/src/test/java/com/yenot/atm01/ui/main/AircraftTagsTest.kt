@@ -31,6 +31,13 @@ class AircraftTagsTest {
         AircraftFlight(" ATM01 "), sourceId = "test", receivedAt = Instant.EPOCH)
     private val metrics = TagLayoutMetrics(10.0, 4.0, 4.0)
 
+    @Test fun attributionRemainsClearEvenForForcedSelectedLabel() = runBlocking {
+        val mark = input("edge",105.0,137.0)
+        val label = placeAircraftTags(listOf(mark),210.0,140.0,metrics,DataTagMode.FULL,
+            priorityKey = mark.key, attributionHeight = 32.0).single()
+        assertTrue(label.top + label.text.height <= 108.0)
+    }
+
     @Test
     fun formatsObservationAndDistinguishesTheAltitudeSource() {
         assertEquals(listOf("ATM01", "BARO 1000 FT"), formatTag(aircraft, aviation, false))

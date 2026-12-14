@@ -18,9 +18,14 @@ class RadarFollowTest {
     private val canonical = TrackKey("test", TrackKeyKind.ICAO24, "abcdef")
 
     @Test
-    fun selectingCentersAndZoomKeepsFollowUntilPanOrRecenter() = runBlocking {
+    fun selectionDoesNotMoveAndExplicitFollowSurvivesZoomUntilPan() = runBlocking {
         val model = model()
+        val previousCenter = model.radar.navigation.center
         model.send(Radar.SelectTrack(key))
+        assertFalse(model.radar.followEnabled)
+        assertEquals(previousCenter, model.radar.navigation.center)
+        model.send(Radar.ToggleFollow)
+        kotlinx.coroutines.delay(550)
         assertTrue(model.radar.followEnabled)
         assertEquals(GeoPoint(56.0, 38.0), model.radar.navigation.center)
         model.send(Radar.ChangeZoom(1))
@@ -41,7 +46,12 @@ class RadarFollowTest {
     @Test
     fun promotionPreservesSelectionAndLossKeepsPanelAfterRemoval() = runBlocking {
         val model = model()
+        val previousCenter = model.radar.navigation.center
         model.send(Radar.SelectTrack(key))
+        assertFalse(model.radar.followEnabled)
+        assertEquals(previousCenter, model.radar.navigation.center)
+        model.send(Radar.ToggleFollow)
+        kotlinx.coroutines.delay(550)
         val moved = track(longitude = 39.0).copy(promotedFrom = mapOf(key to now))
         model.updateAirspace(snapshot(canonical, moved))
         assertEquals(canonical, model.radar.selectedTrackKey)
@@ -70,7 +80,12 @@ class RadarFollowTest {
         }
         val model = model()
         model.updateAirspace(frame("a", 38.0))
+        val previousCenter = model.radar.navigation.center
         model.send(Radar.SelectTrack(canonical))
+        assertFalse(model.radar.followEnabled)
+        assertEquals(previousCenter, model.radar.navigation.center)
+        model.send(Radar.ToggleFollow)
+        kotlinx.coroutines.delay(550)
         model.updateAirspace(frame("b", 39.0))
         model.updateFollowCenter()
         assertTrue(model.radar.followEnabled)
@@ -81,7 +96,12 @@ class RadarFollowTest {
     @Test
     fun sourceChangeClearsSelectionAndStopsFollow() = runBlocking {
         val model = model()
+        val previousCenter = model.radar.navigation.center
         model.send(Radar.SelectTrack(key))
+        assertFalse(model.radar.followEnabled)
+        assertEquals(previousCenter, model.radar.navigation.center)
+        model.send(Radar.ToggleFollow)
+        kotlinx.coroutines.delay(550)
         model.updateAirspace(AirspaceSnapshot(com.yenot.atm01.core.domain.datasource.DataSourceStatus("other")))
         assertNull(model.radar.selectedAircraft)
         assertFalse(model.radar.followEnabled)

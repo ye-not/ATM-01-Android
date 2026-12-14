@@ -29,6 +29,8 @@ class RadarFollowUiTest {
             scope.performTouchInput { click(center + Offset(-height * .35f, -height * .20f)) }
             waitForLayer("selectedAircraft")
             waitForLayer("aircraftTags")
+            waitForControl("Enable FOLLOW")
+            compose.onNodeWithContentDescription("Enable FOLLOW").performClick()
             waitForControl("Disable FOLLOW")
             scope.performTouchInput { swipe(center, center + Offset(width * .18f, 0f)) }
             waitForControl("Enable FOLLOW")

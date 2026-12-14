@@ -152,6 +152,8 @@ internal fun DiagnosticsScreen(
             ) {
                 if (sourceControls != null) {
                     if (sourceControls.live.enabled > 0) LivePanel(sourceControls.live, sourceControls.syntheticLive, sourceControls.provider)
+                    if (sourceControls.type == com.yenot.atm01.core.domain.datasource.DataSourceType.LIVE && radar != null)
+                        com.yenot.atm01.ui.main.TrafficReport(sourceControls.live,radar,onBack)
                     SourceControls(sourceControls, onSourceAction)
                     if (sourceControls.live.enabled == 0) LivePanel(sourceControls.live, sourceControls.syntheticLive, sourceControls.provider)
                 }

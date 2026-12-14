@@ -75,7 +75,11 @@ class RadarLocalMapTest {
             val first = radar().airspace.targets.values.first { it.latestObservation.identity.id == "test-0" }
             val position = first.positionObservation!!.position!!.coordinates
             val screen = projection().toScreen(position)!!
+            val beforeTap = radar().navigation.center
             surface.performTouchInput { click(Offset(screen.xPixels.toFloat(), screen.yPixels.toFloat())) }
+            compose.waitUntil(5000) { radar().selectedTrackKey != null }
+            assertEquals(beforeTap,radar().navigation.center)
+            compose.onNodeWithContentDescription("Enable FOLLOW").performClick()
             compose.waitUntil(10_000) { radar().followEnabled && radar().navigation.center == position }
             waitForLayer("radarMapLayer")
             waitForLayer("selectedAircraft")
@@ -169,15 +173,50 @@ class RadarLocalMapTest {
     }
 
     @Test
-    fun firstStartHasNoLocalMapLayer() {
+    fun firstStartUsesNavWithOfflineFixture() {
         ActivityScenario.launch(RadarDefaultsActivity::class.java).use { activity ->
             lateinit var model: MainScreenViewModel
             activity.onActivity { model = ViewModelProvider(it)[MainScreenViewModel::class.java] }
             compose.waitUntil(10_000) { model.settingsAvailable.value }
-            assertEquals(MapProfile.OFF, model.state.value.radar.mapProfile)
+            assertEquals(MapProfile.NAV, model.state.value.radar.mapProfile)
             compose.waitUntil(10_000) { compose.onAllNodesWithText("STANDBY").fetchSemanticsNodes().isNotEmpty() }
+            waitForLayer("radarMapLayer")
+            compose.onNodeWithContentDescription("Cycle map profile").performClick()
+            compose.waitUntil(5000) { model.state.value.radar.mapProfile == MapProfile.OFF }
             compose.onNodeWithTag("radarMapLayer").assertDoesNotExist()
-            compose.onNodeWithContentDescription("Cycle map profile").assertExists()
+        }
+    }
+
+    @Test fun continuousFollowKeepsFixtureVisible() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val intent = Intent(ctx, RadarTestActivity::class.java).putExtra("scenario","sim-normal")
+        ActivityScenario.launch<RadarTestActivity>(intent).use { activity ->
+            lateinit var model: MainScreenViewModel
+            activity.onActivity { model = ViewModelProvider(it)[MainScreenViewModel::class.java] }
+            fun radar() = model.state.value.radar
+            waitForLayer("aircraftSymbols")
+            waitForLayer("radarMapLayer")
+            val key = radar().airspace.targets.keys.first()
+            fun send(command: com.yenot.atm01.core.domain.control.ControlCommand.Radar) = kotlinx.coroutines.runBlocking {
+                model.dispatch(com.yenot.atm01.core.domain.control.CommandRequest(command,
+                    com.yenot.atm01.core.domain.control.InputOrigin.TOUCHSCREEN,java.time.Instant.now()))
+            }
+            send(com.yenot.atm01.core.domain.control.ControlCommand.Radar.SelectTrack(key))
+            send(com.yenot.atm01.core.domain.control.ControlCommand.Radar.ToggleFollow)
+            val centers = mutableSetOf<com.yenot.atm01.core.model.GeoPoint>()
+            val start = android.os.SystemClock.elapsedRealtime()
+            var samples = 0
+            do {
+                compose.onNodeWithTag("radarMapLayer").assertExists()
+                assertTrue(radar().followEnabled)
+                centers.add(radar().navigation.center)
+                samples++
+                Thread.sleep(100)
+            } while (android.os.SystemClock.elapsedRealtime()-start < 60000)
+            assertTrue(centers.size > 10)
+            InstrumentationRegistry.getInstrumentation().sendStatus(0,android.os.Bundle().apply {
+                putString("coverage","samples=$samples centers="+centers.size)
+            })
         }
     }
 
@@ -212,7 +251,9 @@ class RadarLocalMapTest {
                         val g = Color.green(color)
                         val b = Color.blue(color)
                         // Settlement ring #A9C3BC at 68% opacity over radar background.
-                        if (r in 96..123 && g in 117..146 && b in 111..141 && b > r + 10 && g > b) ring++
+                        val radiusDp = kotlin.math.hypot(dx.toDouble(),dy.toDouble())/density
+                        if (radiusDp in 5.0..9.0 && r in 80..123 && g in 96..146 && b in 94..141 &&
+                            b > r + 8 && g > b && g-r in 13..36) ring++
                         if (g > 160 && g > r + 65 && g > b + 35) aircraft++
                     }
                     aircraft >= 3 && (!visible || ring >= 2)

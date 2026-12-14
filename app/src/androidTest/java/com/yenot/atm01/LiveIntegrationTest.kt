@@ -66,6 +66,8 @@ class LiveIntegrationTest {
                 val screen = geometry.toScreen(point.coordinates)!!
                 click(Offset(screen.xPixels.toFloat(), screen.yPixels.toFloat()))
             }
+            until { radar.selectedTrackKey == key && !radar.followEnabled }
+            compose.onNodeWithContentDescription("Enable FOLLOW").performClick()
             until { radar.selectedTrackKey == key && radar.followEnabled }
             val provider = radar.airspace.targets.getValue(key).positionObservation!!.providerId
             until { radar.airspace.targets.getValue(key).positionObservation!!.providerId != provider }
@@ -81,6 +83,18 @@ class LiveIntegrationTest {
             compose.onNodeWithContentDescription("Recenter radar").performClick()
             until { !radar.followEnabled && radar.navigation.center == radar.navigation.reference }
             click("DIAG")
+            until { live.responses.size == 3 }
+            val retained = compose.onNodeWithText("RETAINED AIRCRAFT",substring=true)
+            retained.performScrollTo().performClick()
+            compose.onAllNodesWithText("SELECT + FOLLOW")[0].performScrollTo()
+            compose.onNodeWithText("VISIBLE TAGS",substring=true).assertExists()
+            capture("retained")
+            compose.onAllNodesWithText("SELECT + FOLLOW")[0].performClick()
+            until { radar.followEnabled && radar.selectedTrackKey != null }
+            compose.onNodeWithContentDescription("Recenter radar").performClick()
+            until { !radar.followEnabled && radar.navigation.center == radar.navigation.reference }
+            click("DIAG")
+            compose.onNodeWithText("LIVE · TEST DATA /",substring=true).performScrollTo()
             SyntheticLive.unavailable = setOf("flyitalyadsb")
             until { live.working == 2 && live.state == DataSourceState.DEGRADED && live.providers.none { it.busy } }
             compose.onNodeWithText("HTTP 503").assertIsDisplayed()

@@ -58,7 +58,8 @@ data class ProviderStats(
     val working get() = enabled && succeeded != null && streak == 0
 }
 
-data class LiveDiagnostics(val providers: List<ProviderStats>, val targets: Int) {
+data class LiveDiagnostics(val providers: List<ProviderStats>, val targets: Int,
+    val responses: Map<String,com.yenot.atm01.core.domain.tracking.Receipt> = emptyMap()) {
     val enabled = providers.count { it.enabled }
     val working = providers.count { it.working }
     val state = providers.liveState()
@@ -88,7 +89,7 @@ interface PollAdmission {
 /** One instance per provider per session. Deadlines survive query cancellation. */
 class PollingSource(
     private val source: AircraftDataSource,
-    private val policy: PollPolicy,
+    internal val policy: PollPolicy,
     clock: TrackingClock = TrackingClock.system(),
     private val gate: PollGate = PollGate(clock),
     private val admission: PollAdmission? = null
@@ -199,9 +200,10 @@ class PollingSource(
 class LivePolling(sources: List<PollingSource>) {
     private val providers = sources.toList()
     val live = MultiSourceLive(providers)
+    val intervals = providers.associate { it.info.id to it.policy.intervalMs.coerceIn(10000L,60000L) }
 
     fun diagnostics(tracker: AircraftTracker) =
-        LiveDiagnostics(providers.map { it.stats.value }, tracker.snapshots.value.targets.size)
+        LiveDiagnostics(providers.map { it.stats.value }, tracker.snapshots.value.targets.size,tracker.responses)
 
     suspend fun collect(tracker: AircraftTracker, queries: Flow<AircraftQuery>, ticks: Flow<Unit>) {
         queries.collectLatest { tracker.collect(live, it, ticks) }

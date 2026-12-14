@@ -56,7 +56,9 @@ internal fun AircraftInfoPanel(
     currentTime: () -> Instant,
     settings: InstrumentSettings = InstrumentSettings(),
     targetLost: Boolean = false,
-    emergency: EmergencyCategory? = null
+    emergency: EmergencyCategory? = null,
+    following: Boolean = false,
+    onFollow: (() -> Unit)? = null
 ) {
     val locale = LocalConfiguration.current.locales[0]
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -93,6 +95,12 @@ internal fun AircraftInfoPanel(
             color = AtmColors.Primary,
             style = AtmTypography.InstrumentTitle
         )
+        if (selectedAircraft != null && onFollow != null) {
+            androidx.compose.material3.Button(onClick = onFollow, modifier = Modifier.fillMaxWidth(),
+                enabled = following || (!targetLost && selectedAircraft.position != null)) {
+                Text(if (following) "STOP FOLLOW" else "FOLLOW")
+            }
+        }
         if (selectedAircraft != null) androidx.compose.foundation.layout.Row {
             EventButton("HISTORY")
             EventButton("WATCHLIST")

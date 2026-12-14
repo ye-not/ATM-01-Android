@@ -24,11 +24,13 @@ internal suspend fun placeAircraftTags(
     mode: DataTagMode,
     previous: Map<TrackKey, Int> = emptyMap(),
     priorityKey: TrackKey? = null,
-    reserveDebugLegend: Boolean = false
+    reserveDebugLegend: Boolean = false,
+    attributionHeight: Double = 0.0
 ): List<TagPlacement> {
     if ((mode == DataTagMode.OFF && priorityKey == null) || inputs.isEmpty()) return emptyList()
     val context = currentCoroutineContext()
     val occupied = TagOccupancy(width, height, metrics.cellSize)
+    if (attributionHeight > 0) occupied.fill(0.0,(height-attributionHeight).coerceAtLeast(0.0),width,height)
     if (reserveDebugLegend) occupied.fill((width - 48 * metrics.cellSize).coerceAtLeast(0.0), 0.0,
         width, (6 * metrics.cellSize).coerceAtMost(height))
     for (input in inputs) {
@@ -70,7 +72,7 @@ internal suspend fun placeAircraftTags(
                 input.key == priorityKey && full != null -> fit(full, true) ?: run {
                     val (x, y) = tagOrigin(input.mark.point, full, 0, metrics)
                     val left = x.coerceIn(0.0, (width - full.width).coerceAtLeast(0.0))
-                    val top = y.coerceIn(0.0, (height - full.height).coerceAtLeast(0.0))
+                    val top = y.coerceIn(0.0, (height - attributionHeight - full.height).coerceAtLeast(0.0))
                     occupied.fill(left, top, left + full.width, top + full.height)
                     TagPlacement(input, full, true, 0, left, top)
                 }

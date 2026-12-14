@@ -83,7 +83,7 @@ class RadarTestActivity : MainActivity() {
 
     override val mapTiles: MapTiles? by lazy {
         if (scenario == "vko" || scenario == "night") return@lazy fixtureMaps()
-        if (scenario != "map") return@lazy null
+        if (scenario != "map" && scenario != "sim-normal") return@lazy null
         val fault = intent.getStringExtra("mapFault")
         val simulated = TileSource { tile ->
             if (fault == "all" || (fault == "partial" && tile.x == 155)) throw IOException("Test tile unavailable")
@@ -165,7 +165,7 @@ class RadarTestActivity : MainActivity() {
         val tags = DataTagMode.entries.firstOrNull { it.name == intent.getStringExtra("tagMode") }
         val vectors = RadarVectorMode.entries.firstOrNull { it.name == intent.getStringExtra("vectorMode") }
         val trails = RadarTrailMode.entries.firstOrNull { it.name == intent.getStringExtra("trailMode") }
-        val mapScenario = scenario == "map" || scenario == "vko"
+        val mapScenario = scenario in listOf("map","vko","sim-normal")
         if (tags == null && vectors == null && trails == null && !mapScenario) return stored
         return ScenarioSettings(stored) {
             val base = if (mapScenario) InstrumentSettings() else this
@@ -175,7 +175,7 @@ class RadarTestActivity : MainActivity() {
                 trailMode = trails ?: base.radar.trailMode
             ))
             if (mapScenario) updated.copy(
-                mapProfile = com.yenot.atm01.core.domain.maps.MapProfile.OFF,
+                mapProfile = if (scenario == "sim-normal") com.yenot.atm01.core.domain.maps.MapProfile.NAV else com.yenot.atm01.core.domain.maps.MapProfile.OFF,
                 distanceUnit = DistanceUnit.NM,
                 observationCenter = if (scenario == "vko") ObservationCenter(55.591499, 37.261501) else ObservationCenter(UUEE_REFERENCE.latitudeDegrees, UUEE_REFERENCE.longitudeDegrees),
                 initialRangeMeters = RadarRanges.closestMeters(

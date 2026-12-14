@@ -71,7 +71,8 @@ internal class PreparedAircraftTags private constructor(
             style: TagStyle,
             previous: PreparedAircraftTags?,
             reserveDebugLegend: Boolean,
-            priorityKey: TrackKey? = null
+            priorityKey: TrackKey? = null,
+            attributionHeight: Double = 0.0
         ): PreparedAircraftTags {
             val sameSource = previous?.takeIf {
                 it.presentation.airspace.status?.sourceId == presentation.airspace.status?.sourceId
@@ -105,7 +106,7 @@ internal class PreparedAircraftTags private constructor(
             val viewport = presentation.viewport
             val slots = sameSource?.placements?.associate { it.input.key to it.slot }.orEmpty()
             val placements = placeAircraftTags(inputs, viewport.widthPixels, viewport.heightPixels, style.metrics,
-                mode, slots, priorityKey, reserveDebugLegend)
+                mode, slots, priorityKey, reserveDebugLegend, attributionHeight)
             context.ensureActive()
             return PreparedAircraftTags(presentation, mode, units, style, placements, measured)
         }

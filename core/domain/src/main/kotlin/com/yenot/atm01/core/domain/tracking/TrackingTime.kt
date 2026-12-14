@@ -9,8 +9,15 @@ data class TrackingPolicy(
     val retainFor: Duration,
     val maxTargets: Int,
     val extrapolateFor: Duration = freshFor,
-    val maxTrailPointsPerTrack: Int = 256
+    val maxTrailPointsPerTrack: Int = 256,
+    val liveIntervals: Map<String,Long> = emptyMap()
 ) {
+    fun forProvider(id: String?): TrackingPolicy {
+        val interval = liveIntervals[id] ?: return this
+        return copy(freshFor = Duration.ofMillis(interval + 5000),
+            lostAfter = Duration.ofMillis(interval * 3), retainFor = Duration.ofMillis(interval * 6),
+            liveIntervals = emptyMap())
+    }
     init {
         require(freshFor > Duration.ZERO && lostAfter > freshFor && retainFor > lostAfter)
         require(maxTargets > 0)

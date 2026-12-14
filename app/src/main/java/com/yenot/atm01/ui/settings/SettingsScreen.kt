@@ -27,6 +27,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.platform.testTag
 import androidx.compose.runtime.remember
 import com.yenot.atm01.data.live.*
 import androidx.compose.runtime.getValue
@@ -74,7 +78,7 @@ internal fun SettingsScreen(
     val draft = editor.draft
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
-    var section by rememberSaveable { mutableStateOf("GENERAL") }
+    var section by rememberSaveable { mutableStateOf("RADAR") }
     val permission = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()
     ) { onApply(edit) }
@@ -90,14 +94,7 @@ internal fun SettingsScreen(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("ATM-01 / SETTINGS", Modifier.weight(1f), color = AtmColors.Primary, style = AtmTypography.InstrumentTitle)
-            if (!editor.saving) com.yenot.atm01.ui.main.EventButton("RULES")
-            if (radar != null) for (name in listOf("GENERAL", "MAPS", "LOCATION")) {
-                OutlinedButton(enabled = !editor.saving, onClick = {
-                    focus.clearFocus()
-                    keyboard?.hide()
-                    section = name
-                }) { Text(name, color = if (section == name) AtmColors.Primary else AtmColors.TextSecondary) }
-            }
+            Text(section, color = AtmColors.Primary, style = AtmTypography.InstrumentTitle)
         }
         if (!available) {
             Text(
@@ -105,35 +102,50 @@ internal fun SettingsScreen(
                 color = AtmColors.Caution, style = AtmTypography.Status
             )
         }
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-            if (draft != null) {
-                val enabled = !editor.saving
-                val scroll = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-                if (section == "MAPS") {
-                    Column(scroll) { MapSettings(draft, enabled, onEdit) }
-                } else if (section == "LOCATION" && radar != null) {
-                    Column(scroll) { LocationSettings(radar, draft, enabled, onEdit) }
-                } else if (maxWidth >= 720.dp) {
-                    Row(scroll, horizontalArrangement = Arrangement.spacedBy(AtmDimensions.SpaceMd)) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(AtmDimensions.SpaceMd)) {
-                            RadarConfiguration(draft, enabled, onEdit)
-                            RadarPresentation(draft, enabled, onEdit)
-                        }
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(AtmDimensions.SpaceMd)) {
-                            if (provider != null) DataSources(provider, edit, enabled) { edit = it }
-                            DisplayUnits(draft, enabled, onEdit)
-                            SystemSettings(draft, enabled, onEdit)
-                            DataStorage(draft, enabled, onEdit)
-                        }
+        Row(Modifier.weight(1f).fillMaxWidth(),horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Column(Modifier.width(180.dp).verticalScroll(rememberScrollState())) {
+                for (name in listOf("RADAR","MAPS","LOCATION","DATA SOURCES","EVENTS","SPECIAL",
+                    "WATCHLIST","HISTORY","SOUND","UNITS","SYSTEM")) {
+                    TextButton(onClick = {
+                        focus.clearFocus()
+                        keyboard?.hide()
+                        section = name
+                    },enabled = !editor.saving, modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp)
+                        .testTag("settings-$name").background(if (name == section) AtmColors.Primary else AtmColors.Panel)) {
+                        Text(name, color = if (section == name) AtmColors.Background else AtmColors.TextSecondary)
                     }
-                } else {
-                    Column(scroll, verticalArrangement = Arrangement.spacedBy(AtmDimensions.SpaceMd)) {
-                        RadarConfiguration(draft, enabled, onEdit)
-                        RadarPresentation(draft, enabled, onEdit)
-                        if (provider != null) DataSources(provider, edit, enabled) { edit = it }
-                        DisplayUnits(draft, enabled, onEdit)
-                        SystemSettings(draft, enabled, onEdit)
-                        DataStorage(draft, enabled, onEdit)
+                }
+            }
+            if (draft != null) androidx.compose.runtime.key(section) {
+                val enabled = !editor.saving
+                if (section in listOf("SPECIAL","WATCHLIST","SOUND")) {
+                    val options = draft.rulesDraft ?: com.yenot.atm01.ui.main.LocalEventDesk.current?.options?.collectAsState()?.value
+                    if (options == null) Text("Event settings unavailable")
+                    else Column(Modifier.weight(1f)) {
+                        Text("Edit draft · APPLY saves changes · CANCEL discards", color = AtmColors.Caution)
+                        com.yenot.atm01.ui.main.Rules(section,options,null,{ command ->
+                            if (enabled && command is com.yenot.atm01.core.domain.control.ControlCommand.Radar.EventPreferences)
+                                onEdit { it.copy(rulesDraft = command.value) }
+                        }, draft = true)
+                    }
+                } else Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    when (section) {
+                        "RADAR" -> { RadarConfiguration(draft,enabled,onEdit); RadarPresentation(draft,enabled,onEdit) }
+                        "UNITS" -> DisplayUnits(draft,enabled,onEdit)
+                        "MAPS" -> MapSettings(draft,enabled,onEdit)
+                        "LOCATION" -> if (radar != null) LocationSettings(radar,draft,enabled,onEdit)
+                        "SYSTEM" -> SystemSettings(draft,enabled,onEdit)
+                        "DATA SOURCES" -> if (provider != null) DataSources(provider,edit,enabled) { edit = it }
+                        "HISTORY" -> DataStorage(draft,enabled,onEdit)
+                        "EVENTS" -> Section("LOCAL EMERGENCY") {
+                            SettingChoice("Local alerts",draft.values.radar.alertRadius,AlertRadius.entries,enabled,{ it.label }) { radius ->
+                                onEdit { it.copy(values = it.values.copy(radar = it.values.radar.copy(alertRadius = radius))) }
+                            }
+                            Text("Radius from REFERENCE · OFF mutes local alerts, markings and journal stay active.")
+                            Text("GLOBAL EMERGENCY · UNAVAILABLE — no approved feed")
+                            Text("SIM / REPLAY · 90 days · SYSTEM 7 days · LIVE memory only")
+                        }
                     }
                 }
             }

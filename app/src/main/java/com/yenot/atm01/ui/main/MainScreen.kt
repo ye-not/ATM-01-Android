@@ -109,7 +109,8 @@ private fun RadarAndAircraftPanel(
                 currentTime = positionTime,
                 settings = settings,
                 emergency = state.radar.airspace.emergencies[state.radar.selectedTrackKey]?.category,
-                targetLost = state.radar.selectedLost
+                targetLost = state.radar.selectedLost, following = state.radar.followEnabled,
+                onFollow = { onRadarInput?.invoke(com.yenot.atm01.core.domain.control.RadarInputMapper.FOLLOW, InputAction.Tap) }
             )
         }
     } else {
@@ -132,7 +133,8 @@ private fun RadarAndAircraftPanel(
                 currentTime = positionTime,
                 settings = settings,
                 emergency = state.radar.airspace.emergencies[state.radar.selectedTrackKey]?.category,
-                targetLost = state.radar.selectedLost
+                targetLost = state.radar.selectedLost, following = state.radar.followEnabled,
+                onFollow = { onRadarInput?.invoke(com.yenot.atm01.core.domain.control.RadarInputMapper.FOLLOW, InputAction.Tap) }
             )
         }
     }

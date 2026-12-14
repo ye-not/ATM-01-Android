@@ -113,7 +113,7 @@ internal class EventStore(private val dir: File, private val limit: Long = 256L 
         trim(history)
     }
 
-    fun list(since: Long, topic: Topic?, track: String? = null, session: String? = null): Pair<Int,List<Record>> {
+    fun list(since: Long, topic: Topic?, track: String? = null, session: String? = null, offset: Int = 0): Pair<Int,List<Record>> {
         val args = mutableListOf(since.toString())
         var clause = "saved>=?"
         if (topic != null) { clause += " AND category=?"; args += topic.name }
@@ -125,7 +125,7 @@ internal class EventStore(private val dir: File, private val limit: Long = 256L 
         val database = db("events")
         val count = database.rawQuery("SELECT count(DISTINCT id) FROM episodes WHERE $clause",args.toTypedArray())
             .use { it.moveToFirst(); it.getInt(0) }
-        return count to database.rawQuery("SELECT * FROM episodes WHERE $clause ORDER BY saved DESC,rowid DESC LIMIT 200",
+        return count to database.rawQuery("SELECT * FROM episodes WHERE $clause ORDER BY saved DESC,rowid DESC LIMIT 201 OFFSET ${offset.coerceAtLeast(0)}",
             args.toTypedArray()).use { c -> buildList {
             while (c.moveToNext()) add(Record(c.getString(0),c.getString(1),c.getString(2),c.getString(3),
                 c.getString(4),c.getString(5),c.getString(6),c.getString(7),c.getLong(8),c.getLong(9),
@@ -133,9 +133,9 @@ internal class EventStore(private val dir: File, private val limit: Long = 256L 
         } }
     }
 
-    fun history(session: String, track: String, since: Long) = db("tracks").rawQuery(
-        "SELECT * FROM points WHERE session=? AND track=? AND saved>? ORDER BY time DESC LIMIT 500",
-        arrayOf(session,track,since.toString())).use { c -> buildList {
+    fun history(session: String, track: String, since: Long, before: Long = Long.MAX_VALUE, span: Long = Long.MAX_VALUE) = db("tracks").rawQuery(
+        "SELECT * FROM points WHERE session=? AND track=? AND saved>? AND time<? AND time >= (SELECT MAX(time) FROM points WHERE session=? AND track=?) - ? ORDER BY time DESC LIMIT 501",
+        arrayOf(session,track,since.toString(),before.toString(),session,track,span.toString())).use { c -> buildList {
         while (c.moveToNext()) add(Sample(session,c.getLong(2),c.getDouble(3),c.getDouble(4),
             if (c.isNull(5)) null else c.getDouble(5),if (c.isNull(6)) null else c.getDouble(6)))
     } }

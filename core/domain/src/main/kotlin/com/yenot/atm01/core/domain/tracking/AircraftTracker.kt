@@ -33,6 +33,8 @@ class AircraftTracker(
         require(sourceId.isNotBlank())
     }
 
+    private val providerLimits = policy.liveIntervals.keys.associateWith(policy::forProvider)
+    private fun limitsFor(provider: String?) = providerLimits[provider] ?: policy
     private val mutex = Mutex()
     private val subscription = Mutex()
     private val origin = clock.now()
@@ -118,6 +120,9 @@ class AircraftTracker(
         return origin.utc.plus(elapsed.minus(origin.elapsed))
     }
 
+    @Volatile var responses: Map<String,Receipt> = emptyMap()
+        private set
+
     private fun ingest(snapshot: AircraftSnapshot) {
         val now = now()
         expire(now)
@@ -136,6 +141,11 @@ class AircraftTracker(
                 aliases.getOrPut(observation.identity.id) { HashSet() }.add(it)
             }
         }
+        var accepted = 0
+        var missing = 0
+        var stale = 0
+        var duplicates = 0
+        var other = 0
         val reported = HashSet<TrackKey>()
         // Sort known identities first so a local key can be promoted before processing undated aliases.
         for (observation in valid.sortedBy { it.identity.icao24 == null }) {
@@ -148,15 +158,33 @@ class AircraftTracker(
                 retire(localKey)
             }
             val icao = identity.icao24?.lowercase() ?: known.singleOrNull()
-            if (icao == null && known.size > 1) continue
+            if (icao == null && known.size > 1) { other++; continue }
             val key = icao?.let { TrackKey(sourceId, TrackKeyKind.ICAO24, it) } ?: localKey
             if (key != localKey && known.size == 1) promote(localKey, key)
             reported.add(key)
+            val time = observation.position?.updatedAt
+            val previousTime = tracks[key]?.positionObservation?.position?.updatedAt
             update(key, observation, now)
+            when {
+                time == null -> missing++
+                time == previousTime -> duplicates++
+                previousTime != null && time < previousTime -> stale++
+                tracks[key]?.positionObservation?.position?.updatedAt == time -> accepted++
+                previousTime == null && tracks.size >= policy.maxTargets -> other++
+                else -> stale++
+            }
             if (identity.icao24 != null && key in tracks) {
                 observation.providerId?.let { provider ->
                     providerAliases.getOrPut(key) { HashMap() }[provider] = identity.id
                 }
+            }
+        }
+        snapshot.provider?.let { provider ->
+            if (provider in policy.liveIntervals) {
+                val receipt = Receipt(snapshot.receivedAt, snapshot.aircraft.size,accepted,stale,
+                    snapshot.aircraft.size - valid.size,duplicates,missing,other,
+                    snapshot.generated,snapshot.httpDate)
+                responses = responses + (provider to receipt.checked(responses[provider]))
             }
         }
         expire(now)
@@ -195,11 +223,12 @@ class AircraftTracker(
 
     private fun update(key: TrackKey, observation: Aircraft, now: Instant) {
         val old = tracks[key]
+        val limits = limitsFor(observation.providerId)
         val dated = observation.position?.updatedAt ?: observation.lastSeenAt.takeIf { observation.position == null }
-        val fresh = dated != null && Duration.between(dated, now) < policy.freshFor
+        val fresh = dated != null && Duration.between(dated, now) < limits.freshFor
         val position = observation.takeIf {
             val fix = it.position ?: return@takeIf false
-            fix.updatedAt?.let { time -> Duration.between(time, now) < policy.retainFor } ?: true
+            fix.updatedAt?.let { time -> Duration.between(time, now) < limits.retainFor } ?: true
         }
         val fixTime = position?.position?.updatedAt
         val evidence = when {
@@ -208,7 +237,9 @@ class AircraftTracker(
             else -> dated
         }
         if (old == null) {
-            if ((!fresh && (dated != null || key in retired)) || tracks.size >= policy.maxTargets) return
+            val initialStale = observation.providerId in policy.liveIntervals && fixTime != null &&
+                Duration.between(fixTime,now) < limits.lostAfter && key !in retired
+            if ((!fresh && !initialStale && (dated != null || key in retired)) || tracks.size >= policy.maxTargets) return
             retired.remove(key)
             val created = TrackedAircraft(observation, position, evidence, now,
                 if (fresh) TrackState.CURRENT else TrackState.STALE)
@@ -217,7 +248,8 @@ class AircraftTracker(
             history.append(key, position?.position)
             return
         }
-        if (old.state == TrackState.LOST && !fresh) return
+        if (old.state == TrackState.LOST && !fresh && !(observation.providerId in providerLimits &&
+                fixTime != null && Duration.between(fixTime,now) < limits.lostAfter)) return
         val next = mergeTracks(old, TrackedAircraft(observation, position, evidence, old.trackedSince, old.state))
         val updated = next.copy(state = classify(next, now))
         if (updated != old) {
@@ -269,10 +301,11 @@ class AircraftTracker(
         else oldTime == null || nextTime > oldTime
 
     private fun classify(track: TrackedAircraft, now: Instant): TrackState {
+        val limits = limitsFor((track.positionObservation ?: track.latestObservation).providerId)
         val age = Duration.between(track.lastObservedAt ?: track.trackedSince, now)
         return when {
-            age >= policy.lostAfter -> TrackState.LOST
-            track.lastObservedAt == null || age >= policy.freshFor -> TrackState.STALE
+            age >= limits.lostAfter -> TrackState.LOST
+            track.lastObservedAt == null || age >= limits.freshFor -> TrackState.STALE
             else -> TrackState.CURRENT
         }
     }
@@ -283,7 +316,7 @@ class AircraftTracker(
         while (iterator.hasNext()) {
             val entry = iterator.next()
             val track = entry.value
-            if (Duration.between(track.lastObservedAt ?: track.trackedSince, now) >= policy.retainFor) {
+            if (Duration.between(track.lastObservedAt ?: track.trackedSince, now) >= limitsFor((track.positionObservation ?: track.latestObservation).providerId).retainFor) {
                 retire(entry.key)
                 if (entry.key.kind == TrackKeyKind.ICAO24) {
                     retire(TrackKey(sourceId, TrackKeyKind.SOURCE_LOCAL, track.latestObservation.identity.id))

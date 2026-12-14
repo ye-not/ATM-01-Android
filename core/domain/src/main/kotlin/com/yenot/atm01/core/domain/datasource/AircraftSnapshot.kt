@@ -7,7 +7,10 @@ data class AircraftSnapshot(
     val sourceId: String,
     val query: AircraftQuery,
     val aircraft: List<Aircraft>,
-    val receivedAt: Instant
+    val receivedAt: Instant,
+    val provider: String? = null,
+    val generated: Instant? = null,
+    val httpDate: Instant? = null
 ) {
     init {
         require(sourceId.isNotBlank())

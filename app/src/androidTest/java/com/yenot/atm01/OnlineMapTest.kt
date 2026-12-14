@@ -41,7 +41,7 @@ class OnlineMapTest {
         }
         ui.runOnIdle { assertEquals(0, calls.get()); connected.value = true }
         ui.waitUntil(5000) { active.get() == 1 }
-        ui.runOnIdle { profile.value = MapProfile.NAV }
+        ui.runOnIdle { profile.value = MapProfile.NAV; center.value = GeoPoint(55.59001,37.26001) }
         ui.waitForIdle()
         assertEquals(1, active.get())
         assertEquals(1, calls.get())
