@@ -69,7 +69,13 @@ internal fun AirChart(marks: List<ChartMark>, modifier: Modifier) {
     Canvas(modifier.testTag("airChart")) {
         val labels = mutableListOf<Offset>()
         pen.textSize = 12.dp.toPx()
-        for ((site,p,paths) in marks) {
+        // The closest airport gets the last draw pass over nearby NAV beacons.
+        val focus = marks.firstOrNull { !it.site.beacon && (it.at - center).getDistance() <= 7.5.dp.toPx() }
+        focus?.let { labels.add(it.at) }
+        for (index in 0..marks.size) {
+            val mark = if (index == marks.size) focus ?: break else marks[index]
+            if (index < marks.size && mark === focus) continue
+            val (site,p,paths) = mark
             val r = if (site.beacon) 5.dp.toPx() else 7.5.dp.toPx()
             val color = if (site.beacon) Color(0xFF92ACDE) else Color(0xFF80AFC9)
             val axis = paths.maxByOrNull { (it.second-it.first).getDistance() }?.let { it.second-it.first }
@@ -86,12 +92,20 @@ internal fun AirChart(marks: List<ChartMark>, modifier: Modifier) {
                 } else if (site.kind.startsWith("NDB")) drawCircle(color,2f,p)
                 else drawRect(color,p-Offset(r,r),androidx.compose.ui.geometry.Size(r*2,r*2),style=Stroke(1f))
             }
-            if (labels.size >= 18 || labels.any { kotlin.math.abs(it.x-p.x)<82.dp.toPx() &&
-                    kotlin.math.abs(it.y-p.y)<17.dp.toPx() }) continue
+            if (mark !== focus && (labels.size >= 18 || labels.any { kotlin.math.abs(it.x-p.x)<82.dp.toPx() &&
+                    kotlin.math.abs(it.y-p.y)<17.dp.toPx() })) continue
             labels.add(p)
             pen.color = if (site.beacon) 0xff92acde.toInt() else 0xff80afc9.toInt()
             val label = if (site.beacon) "${site.ident} ${site.kind}" else site.code
-            drawContext.canvas.nativeCanvas.drawText(label,p.x+8.dp.toPx(),p.y-6.dp.toPx(),pen)
+            val centered = mark === focus
+            val x = p.x + (if (centered) 13.dp else 8.dp).toPx()
+            val y = p.y - 6.dp.toPx()
+            if (centered) {
+                val pad = 2.dp.toPx()
+                drawRect(Color(0xFF10202B), Offset(x - pad, y + pen.ascent() - pad),
+                    androidx.compose.ui.geometry.Size(pen.measureText(label) + 2 * pad, pen.descent() - pen.ascent() + 2 * pad))
+            }
+            drawContext.canvas.nativeCanvas.drawText(label,x,y,pen)
         }
     }
 }
@@ -256,7 +270,7 @@ private fun RunwayDiagram(card: SiteCard,modifier: Modifier) {
 }
 
 @Composable
-internal fun HomeMark(home: Home?, geometry: RadarGeometry, modifier: Modifier) {
+internal fun HomeMark(home: Home?, geometry: RadarGeometry, chart: List<ChartMark>, modifier: Modifier) {
     if (home == null || !geometry.isVisible(home.point)) return
     val p = geometry.offset(home.point) ?: return
     Canvas(modifier.testTag("homeMark")) {
@@ -264,6 +278,11 @@ internal fun HomeMark(home: Home?, geometry: RadarGeometry, modifier: Modifier) 
             HomeKind.CURRENT -> Color(0xFF48ACFF)
             HomeKind.LAST -> Color(0xFF58799A)
             HomeKind.MANUAL -> Color(0xFF5CDBE6)
+        }
+        // Preserve the runway axis and keep HOME visible as an outer ring.
+        if (chart.any { !it.site.beacon && (it.at - p).getDistance() < 16.dp.toPx() }) {
+            drawCircle(color, 11.dp.toPx(), p, style = Stroke(1.5.dp.toPx()))
+            return@Canvas
         }
         drawCircle(Color(0xFF0B1C2B), 8.dp.toPx(), p)
         drawCircle(color,7.dp.toPx(),p,style=Stroke(2.dp.toPx()))

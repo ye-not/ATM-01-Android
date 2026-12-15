@@ -37,7 +37,25 @@ class AircraftTagsTest {
         assertEquals("ALT ---", formatTag(landed.copy(motion = AircraftMotion()), metric, false)[1])
     }
 
+    @Test fun autoUsesPressureOnlyAndExplicitUnitsOverrideIt() {
+        val high = aircraft.copy(position = AircraftPosition(0.0, 0.0, 37000 * 0.3048))
+        val auto = aviation.copy(altitude = AltitudeUnit.AUTO)
+        assertEquals("FL370", formatTag(high, auto, false)[1])
+        assertEquals("37000 FT", formatTag(high, aviation, false)[1])
+        assertEquals("11278 M", formatTag(high, metric, false)[1])
+        assertEquals("1000 FT", formatTag(aircraft, auto, false)[1])
+        val geo = high.copy(position = AircraftPosition(0.0, 0.0, geometricAltitudeMeters = 37000 * 0.3048))
+        assertEquals("GEO 37000 FT", formatTag(geo, auto, false)[1])
+        assertEquals("FL370", formatAircraftInfo(1, high, Instant.EPOCH, java.util.Locale.US).barometricAltitude)
+    }
+
     @Test fun alertDisplayPreservesPhysicalRadius() {
+        val maximum = com.yenot.atm01.core.domain.radar.AlertRadius.NM_320
+        repeat(20) {
+            assertEquals("593 KM", maximum.radarLabel(com.yenot.atm01.core.domain.settings.DistanceUnit.KM))
+            assertEquals("320 NM", maximum.radarLabel(com.yenot.atm01.core.domain.settings.DistanceUnit.NM))
+        }
+        assertEquals(320, maximum.nauticalMiles)
         val radius = com.yenot.atm01.core.domain.radar.AlertRadius.NM_25
         assertEquals("46.3 KM", radius.display(com.yenot.atm01.core.domain.settings.DistanceUnit.KM))
         assertEquals("25 NM", radius.display(com.yenot.atm01.core.domain.settings.DistanceUnit.NM))
@@ -52,15 +70,15 @@ class AircraftTagsTest {
 
     @Test
     fun formatsObservationAndDistinguishesTheAltitudeSource() {
-        assertEquals(listOf("ATM01", "BARO 1000 FT"), formatTag(aircraft, aviation, false))
-        assertEquals(listOf("ATM01", "BARO 1000 FT", "GS 194 KT", "VS ↑ 394 FPM"),
+        assertEquals(listOf("ATM01", "1000 FT"), formatTag(aircraft, aviation, false))
+        assertEquals(listOf("ATM01", "1000 FT", "GS 194 KT", "VS ↑ 394 FPM"),
             formatTag(aircraft, aviation, true))
         val descending = aircraft.copy(position = AircraftPosition(0.0, 0.0, geometricAltitudeMeters = -10.0),
             motion = AircraftMotion(100.0, verticalRateMetersPerSecond = -2.0))
         assertEquals(listOf("ATM01", "GEO -10 M", "GS 360 KM/H", "VS ↓ -2 M/S"), formatTag(descending, metric, true))
         val zero = aircraft.copy(position = AircraftPosition(0.0, 0.0, 0.0), motion = AircraftMotion(0.0,
             verticalRateMetersPerSecond = 0.0))
-        assertEquals(listOf("ATM01", "BARO 0 M", "GS 0 KM/H", "VS 0 M/S"), formatTag(zero, metric, true))
+        assertEquals(listOf("ATM01", "0 M", "GS 0 KM/H", "VS 0 M/S"), formatTag(zero, metric, true))
     }
 
     @Test

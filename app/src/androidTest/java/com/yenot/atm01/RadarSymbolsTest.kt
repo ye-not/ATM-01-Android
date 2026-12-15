@@ -3,6 +3,8 @@ package com.yenot.atm01
 import android.content.Intent
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.core.app.ActivityScenario
@@ -35,6 +37,18 @@ class RadarSymbolsTest {
         launch("states").use {
             waitFor("TEST DATA · 6/6 VISIBLE")
             composeRule.onNodeWithTag("aircraftSymbols").assertExists()
+        }
+    }
+
+    @Test fun groundFilterUpdatesVisibleMarksWithoutRestart() {
+        launch("dense").use {
+            waitFor("TEST DATA · 36/36 VISIBLE")
+            composeRule.onNodeWithContentDescription("Radar filters").performClick()
+            composeRule.onNodeWithText("Show ground targets").performClick()
+            composeRule.onNodeWithText("APPLY").performClick()
+            waitFor("TEST DATA · 32/36 VISIBLE")
+            composeRule.onNodeWithContentDescription("Show ground targets").performClick()
+            waitFor("TEST DATA · 36/36 VISIBLE")
         }
     }
 

@@ -40,6 +40,7 @@ sealed interface InputAction {
 
     data class SelectTrack(val key: TrackKey?) : InputAction
 
+    data class ClearFilter(val filter: ControlCommand.Radar.ClearFilter) : InputAction
     data class SetFilters(val filters: RadarFilters) : InputAction
 
     data class MoveRadar(val gesture: RadarGesture) : InputAction

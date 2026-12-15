@@ -3,7 +3,9 @@ package com.yenot.atm01.ui.main
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import com.yenot.atm01.core.domain.control.ControlCommand.Radar.ClearFilter
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -36,20 +38,20 @@ internal fun RadarFilterControl(
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
     RadarZoomButton("FILTER", "Radar filters", sendInput != null) { open = true }
-    fun clear(next: RadarFilters) {
-        sendInput?.invoke(RadarInputMapper.FILTERS, InputAction.SetFilters(next))
+    fun clear(filter: ClearFilter) {
+        sendInput?.invoke(RadarInputMapper.FILTERS, InputAction.ClearFilter(filter))
     }
-    if (!filters.showGround) RadarZoomButton("NO GND ×","Show ground targets",sendInput != null) {
-        clear(filters.copy(showGround = true))
+    if (!filters.showGround) RadarZoomButton("GND HIDDEN ×","Show ground targets",sendInput != null) {
+        clear(ClearFilter.GROUND)
     }
     filters.minimumAltitudeMeters?.let { min ->
-        RadarZoomButton("≥${altitudeText(min,unit)} ${unit.name} ×","Clear minimum altitude",sendInput != null) {
-            clear(filters.copy(minimumAltitudeMeters = null))
+        RadarZoomButton("MIN ${altitudeText(min,unit)} ${unit.name} ×","Clear minimum altitude",sendInput != null) {
+            clear(ClearFilter.MINIMUM)
         }
     }
     filters.maximumAltitudeMeters?.let { max ->
-        RadarZoomButton("≤${altitudeText(max,unit)} ${unit.name} ×","Clear maximum altitude",sendInput != null) {
-            clear(filters.copy(maximumAltitudeMeters = null))
+        RadarZoomButton("MAX ${altitudeText(max,unit)} ${unit.name} ×","Clear maximum altitude",sendInput != null) {
+            clear(ClearFilter.MAXIMUM)
         }
     }
     if (open && sendInput != null) {
@@ -87,8 +89,9 @@ private fun RadarFilterDialog(
                 Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(AtmDimensions.SpaceXs)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = showGround, onCheckedChange = { showGround = it })
+                Row(Modifier.toggleable(showGround, role = Role.Checkbox) { showGround = it },
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = showGround, onCheckedChange = null)
                     Text("Show ground targets")
                 }
                 OutlinedTextField(

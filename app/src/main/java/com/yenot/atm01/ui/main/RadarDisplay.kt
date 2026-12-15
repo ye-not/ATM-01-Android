@@ -127,8 +127,8 @@ fun RadarDisplay(
                     style = AtmTypography.InstrumentValue
                 )
                 RadarZoomButton(
-                    symbol = "ALERTS ${state.alertRadius.display(state.distanceUnit)}",
-                    description = "Alert radius: ${state.alertRadius.display(state.distanceUnit)}",
+                    symbol = "ALERTS ${state.alertRadius.radarLabel(state.distanceUnit)}",
+                    description = "Alert radius: ${state.alertRadius.radarLabel(state.distanceUnit)}",
                     enabled = onRadarInput != null,
                     onClick = { onRadarInput?.invoke(RadarInputMapper.ALERTS, InputAction.Tap) }
                 )
@@ -394,7 +394,7 @@ private fun RadarScope(
             RadarGrid(viewport, Modifier.matchParentSize())
             AirChart(chart, Modifier.matchParentSize())
             if (state.mapProfile != com.yenot.atm01.core.domain.maps.MapProfile.OFF)
-                HomeMark(state.places?.home, geometry, Modifier.matchParentSize())
+                HomeMark(state.places?.home, geometry, chart, Modifier.matchParentSize())
             val radius = viewport.outerRadiusPixels
             val cardinal = radius * 0.88
             RadarLabel("N", 0.0, -cardinal, cardinal = true)

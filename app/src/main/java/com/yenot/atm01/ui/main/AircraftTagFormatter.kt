@@ -22,7 +22,7 @@ internal fun formatTag(aircraft: Aircraft, units: TagUnits, full: Boolean): List
     val position = aircraft.position
     val height = com.yenot.atm01.core.domain.units.height(position?.barometricAltitudeMeters,
         position?.geometricAltitudeMeters,units.altitude)
-    val basic = listOf(name, if (aircraft.motion.onGround == true) "GND" else height?.display() ?: "ALT ---")
+    val basic = listOf(name, if (aircraft.motion.onGround == true) "GND" else height?.display()?.removePrefix("BARO ") ?: "ALT ---")
     if (!full) return basic
 
     val speed = compactValue(aircraft.motion.groundSpeedMetersPerSecond?.let { speedValue(it, units.speed) },

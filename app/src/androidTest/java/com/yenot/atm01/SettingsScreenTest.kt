@@ -174,6 +174,31 @@ class SettingsScreenTest {
         }
     }
 
+    @Test fun profileSwitchesPersistIndependently() = withSettings { repository ->
+        fun toggle(label: String) {
+            open()
+            section("MAPS")
+            composeRule.onNodeWithText(label).performScrollTo().performClick()
+            composeRule.onNodeWithText("APPLY").performClick()
+            waitForText("SETTINGS")
+        }
+        ActivityScenario.launch(MainActivity::class.java).use {
+            toggle("GEO airports")
+            val both = runBlocking { repository.settings.first() }
+            assertEquals(true, both.navAirports && both.geoAirports)
+            toggle("NAV airports")
+        }
+        ActivityScenario.launch(MainActivity::class.java).use {
+            waitForText("SETTINGS")
+            val saved = runBlocking { repository.settings.first() }
+            assertEquals(false, saved.navAirports)
+            assertEquals(true, saved.geoAirports)
+            toggle("GEO airports")
+            val neither = runBlocking { repository.settings.first() }
+            assertEquals(false, neither.navAirports || neither.geoAirports)
+        }
+    }
+
     private fun clickControl(description: String) {
         composeRule.onNodeWithContentDescription(description).performClick()
     }

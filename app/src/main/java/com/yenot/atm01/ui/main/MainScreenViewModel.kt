@@ -16,6 +16,7 @@ import com.yenot.atm01.core.domain.control.RadarRanges
 import com.yenot.atm01.core.domain.radar.UUEE_REFERENCE
 import com.yenot.atm01.data.*
 import com.yenot.atm01.core.domain.control.ControlCommand.Radar.Place
+import com.yenot.atm01.core.domain.control.ControlCommand.Radar.ClearFilter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
@@ -558,6 +559,14 @@ class MainScreenViewModel internal constructor(
             ControlCommand.Radar.CycleTrailMode -> updateRadarPreferences {
                 val modes = RadarTrailMode.entries
                 copy(trailMode = modes[(trailMode.ordinal + 1) % modes.size])
+            }
+
+            is ClearFilter -> updateRadarPreferences {
+                copy(filters = when (command) {
+                    ClearFilter.GROUND -> filters.copy(showGround = true)
+                    ClearFilter.MINIMUM -> filters.copy(minimumAltitudeMeters = null)
+                    ClearFilter.MAXIMUM -> filters.copy(maximumAltitudeMeters = null)
+                })
             }
 
             is ControlCommand.Radar.SetFilters -> {
