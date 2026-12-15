@@ -31,6 +31,18 @@ class AircraftTagsTest {
         AircraftFlight(" ATM01 "), sourceId = "test", receivedAt = Instant.EPOCH)
     private val metrics = TagLayoutMetrics(10.0, 4.0, 4.0)
 
+    @Test fun groundAndUnknownAltitudeAreDistinct() {
+        val landed = aircraft.copy(position = null, motion = AircraftMotion(onGround = true))
+        assertEquals("GND", formatTag(landed, metric, false)[1])
+        assertEquals("ALT ---", formatTag(landed.copy(motion = AircraftMotion()), metric, false)[1])
+    }
+
+    @Test fun alertDisplayPreservesPhysicalRadius() {
+        val radius = com.yenot.atm01.core.domain.radar.AlertRadius.NM_25
+        assertEquals("46.3 KM", radius.display(com.yenot.atm01.core.domain.settings.DistanceUnit.KM))
+        assertEquals("25 NM", radius.display(com.yenot.atm01.core.domain.settings.DistanceUnit.NM))
+    }
+
     @Test fun attributionRemainsClearEvenForForcedSelectedLabel() = runBlocking {
         val mark = input("edge",105.0,137.0)
         val label = placeAircraftTags(listOf(mark),210.0,140.0,metrics,DataTagMode.FULL,

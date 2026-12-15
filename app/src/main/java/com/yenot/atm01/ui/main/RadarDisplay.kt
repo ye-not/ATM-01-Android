@@ -8,6 +8,8 @@ import androidx.compose.ui.draw.alpha
 
 import androidx.compose.runtime.collectAsState
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -118,15 +120,15 @@ fun RadarDisplay(
                 color = AtmColors.TextSecondary,
                 style = AtmTypography.InstrumentLabel
             )
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = ranges.last(),
                     color = AtmColors.Primary,
                     style = AtmTypography.InstrumentValue
                 )
                 RadarZoomButton(
-                    symbol = "ALERTS ${state.alertRadius.label}",
-                    description = "Alert radius: ${state.alertRadius.label}",
+                    symbol = "ALERTS ${state.alertRadius.display(state.distanceUnit)}",
+                    description = "Alert radius: ${state.alertRadius.display(state.distanceUnit)}",
                     enabled = onRadarInput != null,
                     onClick = { onRadarInput?.invoke(RadarInputMapper.ALERTS, InputAction.Tap) }
                 )
@@ -165,7 +167,8 @@ fun RadarDisplay(
                 )
                 Column(Modifier.padding(start = AtmDimensions.SpaceXs)) {
                     RadarCoordinate("CENTER", state.navigation.center)
-                    RadarCoordinate("REFERENCE", state.navigation.reference)
+                    if (state.navigation.center != state.navigation.reference)
+                        RadarCoordinate("REFERENCE", state.navigation.reference)
                 }
                 RadarZoomButton(
                     symbol = "TAG ${state.dataTagMode.name}",
@@ -191,16 +194,11 @@ fun RadarDisplay(
                     enabled = onRadarInput != null && (state.canFollow || state.followEnabled),
                     onClick = { onRadarInput?.invoke(RadarInputMapper.FOLLOW, InputAction.Tap) }
                 )
-                if (state.selectedAircraft != null) RadarZoomButton(
-                    symbol = "CLEAR",
-                    description = "Clear aircraft selection",
-                    enabled = onRadarInput != null,
-                    onClick = { onRadarInput?.invoke(RadarInputMapper.CLEAR_SELECTION, InputAction.Tap) }
-                )
             }
         }
 
         RadarScope(ranges, state, onRadarInput, testData, TagUnits(settings), motionTime, mapTiles, settings.vectorAnimation,
+            if (state.mapProfile == com.yenot.atm01.core.domain.maps.MapProfile.GEO) settings.geoAirports else settings.navAirports,
             Modifier.onSizeChanged(onViewport).weight(1f).fillMaxWidth())
     }
 }
@@ -262,6 +260,7 @@ private fun RadarScope(
     motionTime: (() -> TrackingPredictionTime)?,
     mapTiles: MapTiles?,
     animate: Boolean,
+    airports: Boolean,
     modifier: Modifier
 ) {
     var size by remember { mutableStateOf(IntSize.Zero) }
@@ -355,9 +354,9 @@ private fun RadarScope(
     }
     val vectorsVisible = published?.vectorMode == vectorMode && vectorMode != RadarVectorMode.OFF
     val tapRadius = with(androidx.compose.ui.platform.LocalDensity.current) { 18.dp.toPx() }
-    val chart = rememberChart(geometry, state.mapProfile)
+    val chart = rememberChart(geometry, state.mapProfile, airports)
     val tapTarget by rememberUpdatedState<(Offset) -> Unit>({ point ->
-        val hit = hitRadarTarget(point, tags?.placements.orEmpty(), marks, tapRadius)
+        val hit = hitRadarTarget(point, tags?.placements.orEmpty(), marks, tapRadius, selection)
         val site = if (hit == null && (published != null || airspace.targets.isEmpty()))
             chart.minByOrNull { (it.at - point).getDistance() }?.takeIf { (it.at - point).getDistance() <= tapRadius }
         else null
@@ -522,8 +521,12 @@ internal fun hitRadarTarget(
     point: Offset,
     tags: List<TagPlacement>,
     marks: List<RadarTargetMark>,
-    radius: Float
+    radius: Float,
+    selected: TrackKey? = null
 ): TrackKey? {
+    val close = marks.filter { kotlin.math.hypot(it.point.xPixels - point.x,it.point.yPixels - point.y) <= radius / 2 }
+        .mapNotNull { it.key }.sortedBy { it.value }
+    if (close.size > 1 && selected in close) return close[(close.indexOf(selected) + 1) % close.size]
     val tag = tags.asReversed().firstOrNull {
         point.x.toDouble() in it.left..it.left + it.text.width &&
             point.y.toDouble() in it.top..it.top + it.text.height

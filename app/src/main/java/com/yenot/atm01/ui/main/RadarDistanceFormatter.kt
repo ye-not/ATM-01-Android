@@ -16,3 +16,6 @@ internal fun formatRadarDistance(meters: Double, unit: DistanceUnit, locale: Loc
     }
     return "${number.format(meters / metersPerUnit)} ${unit.name}"
 }
+
+internal fun com.yenot.atm01.core.domain.radar.AlertRadius.display(unit: DistanceUnit): String =
+    if (nauticalMiles == 0) label else formatRadarDistance(nauticalMiles * METERS_PER_NAUTICAL_MILE,unit,Locale.ROOT)

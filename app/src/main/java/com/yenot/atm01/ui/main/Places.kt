@@ -44,14 +44,15 @@ private fun RadarGeometry.paths(strips: List<Strip>) = strips.mapNotNull {
 }
 
 @Composable
-internal fun rememberChart(g: RadarGeometry?, profile: MapProfile): List<ChartMark> {
-    if (g == null || profile != MapProfile.NAV) return emptyList()
+internal fun rememberChart(g: RadarGeometry?, profile: MapProfile, airports: Boolean): List<ChartMark> {
+    if (g == null || profile != MapProfile.NAV && (profile != MapProfile.GEO || !airports)) return emptyList()
     val ctx = LocalContext.current
-    var marks by remember(g) { mutableStateOf(emptyList<ChartMark>()) }
-    LaunchedEffect(g) {
+    var marks by remember(g,profile,airports) { mutableStateOf(emptyList<ChartMark>()) }
+    LaunchedEffect(g,profile,airports) {
         try {
             marks = withContext(Dispatchers.IO) {
                 AirCatalog(ctx).chart(g).mapNotNull { item ->
+                    if (if (item.site.beacon) profile != MapProfile.NAV else !airports) return@mapNotNull null
                     g.offset(item.site.point)?.let { ChartMark(item.site,it,g.paths(item.strips.filter { it.closed != true })) }
                 }
             }
@@ -69,17 +70,26 @@ internal fun AirChart(marks: List<ChartMark>, modifier: Modifier) {
         val labels = mutableListOf<Offset>()
         pen.textSize = 12.dp.toPx()
         for ((site,p,paths) in marks) {
-            val r = 5.dp.toPx()
-            val color = if (site.beacon) Color(0xFF92ACDE) else Color(0xFFE0CD91)
-            for ((a,b) in paths) drawLine(color,a,b,3.dp.toPx())
-            drawCircle(color,r,p,style = Stroke(1.3.dp.toPx()))
-            if (!site.beacon) drawLine(color,p-Offset(r,0f),p+Offset(r,0f),2f)
-            else if (site.kind.startsWith("NDB")) drawCircle(color,2f,p)
-            else drawRect(color,p-Offset(r,r),androidx.compose.ui.geometry.Size(r*2,r*2),style=Stroke(1f))
+            val r = if (site.beacon) 5.dp.toPx() else 7.5.dp.toPx()
+            val color = if (site.beacon) Color(0xFF92ACDE) else Color(0xFF80AFC9)
+            val axis = paths.maxByOrNull { (it.second-it.first).getDistance() }?.let { it.second-it.first }
+            if (axis != null && axis.getDistance() > 2*r) {
+                for ((a,b) in paths) drawLine(color,a,b,3.dp.toPx())
+            } else {
+                if (!site.beacon) drawCircle(Color(0xFF10202B),r,p)
+                drawCircle(color,r,p,style = Stroke(1.3.dp.toPx()))
+                if (!site.beacon) {
+                    if (axis != null && axis.getDistance() > 0f) {
+                        val v = axis * (r * .76f / axis.getDistance())
+                        drawLine(color,p-v,p+v,2.dp.toPx())
+                    } else drawCircle(color,1.5.dp.toPx(),p)
+                } else if (site.kind.startsWith("NDB")) drawCircle(color,2f,p)
+                else drawRect(color,p-Offset(r,r),androidx.compose.ui.geometry.Size(r*2,r*2),style=Stroke(1f))
+            }
             if (labels.size >= 18 || labels.any { kotlin.math.abs(it.x-p.x)<82.dp.toPx() &&
                     kotlin.math.abs(it.y-p.y)<17.dp.toPx() }) continue
             labels.add(p)
-            pen.color = if (site.beacon) 0xff92acde.toInt() else 0xffe0cd91.toInt()
+            pen.color = if (site.beacon) 0xff92acde.toInt() else 0xff80afc9.toInt()
             val label = if (site.beacon) "${site.ident} ${site.kind}" else site.code
             drawContext.canvas.nativeCanvas.drawText(label,p.x+8.dp.toPx(),p.y-6.dp.toPx(),pen)
         }

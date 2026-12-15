@@ -34,7 +34,7 @@ class InstrumentSettingsTest {
         assertEquals(DataTagMode.BASIC, radar.dataTagMode)
         assertEquals(RadarVectorMode.MINUTE_1, radar.vectorMode)
         assertEquals(RadarTrailMode.MINUTES_5, radar.trailMode)
-        assertTrue(radar.filters.showGround)
+        assertTrue(!radar.filters.showGround)
         assertNull(radar.filters.minimumAltitudeMeters)
         assertNull(radar.filters.maximumAltitudeMeters)
         assertEquals(AlertRadius.NM_200, radar.alertRadius)

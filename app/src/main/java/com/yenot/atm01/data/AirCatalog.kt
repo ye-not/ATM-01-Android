@@ -127,6 +127,6 @@ internal class AirCatalog(context: Context) {
             g.viewport.maxCornerDistanceMeters,sql,cap,g::isVisible)
         val airports = group("id>0 AND $airport",32)
         val aids = if (nm <= 80) group("id<0 AND kind!='TACAN'",24) else emptyList()
-        return (airports + aids).map { ChartSite(it, if (nm <= 10 && !it.beacon) strips(it.id) else emptyList()) }
+        return (airports + aids).map { ChartSite(it, if (!it.beacon) strips(it.id) else emptyList()) }
     }
 }

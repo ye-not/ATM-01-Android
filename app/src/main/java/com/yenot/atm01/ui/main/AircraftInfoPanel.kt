@@ -1,6 +1,8 @@
 package com.yenot.atm01.ui.main
 
 import androidx.annotation.StringRes
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -91,13 +93,14 @@ internal fun AircraftInfoPanel(
             .padding(AtmDimensions.SpaceMd),
         verticalArrangement = Arrangement.spacedBy(AtmDimensions.SpaceSm)
     ) {
-        Text(
-            text = stringResource(R.string.aircraft_panel_title),
-            color = AtmColors.Primary,
-            style = AtmTypography.InstrumentTitle
-        )
-        if ((selectedAircraft != null || targetLost) && onCloseAircraft != null) {
-            androidx.compose.material3.TextButton(onClick = onCloseAircraft) { Text("CLOSE AIRCRAFT") }
+        Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Text(stringResource(R.string.aircraft_panel_title), color = AtmColors.Primary, style = AtmTypography.InstrumentTitle)
+            if ((selectedAircraft != null || targetLost) && onCloseAircraft != null)
+                androidx.compose.material3.IconButton(onClick = onCloseAircraft,
+                    modifier = Modifier.semantics { contentDescription = "Clear aircraft selection" }) {
+                    Text("×", color = AtmColors.Primary, style = AtmTypography.InstrumentTitle)
+                }
         }
         if (selectedAircraft != null && onFollow != null) {
             androidx.compose.material3.Button(onClick = onFollow, modifier = Modifier.fillMaxWidth(),
@@ -123,7 +126,8 @@ internal fun AircraftInfoPanel(
         AircraftInfoField(R.string.aircraft_squawk, values.squawk)
         HorizontalDivider(color = AtmColors.Border)
         val position = selectedAircraft?.position
-        if (position?.barometricAltitudeMeters == null && position?.geometricAltitudeMeters != null) {
+        if (selectedAircraft?.motion?.onGround == true) AircraftInfoField(R.string.aircraft_baro_altitude,"GND")
+        else if (position?.barometricAltitudeMeters == null && position?.geometricAltitudeMeters != null) {
             AircraftInfoField(R.string.aircraft_geo_altitude, com.yenot.atm01.core.domain.units.height(
                 null,position.geometricAltitudeMeters,settings.altitudeUnit)?.text() ?: "---")
         } else AircraftInfoField(R.string.aircraft_baro_altitude, values.barometricAltitude)

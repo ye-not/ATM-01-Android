@@ -62,7 +62,7 @@ internal suspend fun placeAircraftTags(
                     return TagPlacement(input, text, full, slot, left, top)
                 }
                 if (preferred != null) trySlot(preferred)?.let { return it }
-                for (slot in 0 until 8) {
+                for (slot in 0 until 12) {
                     if (slot != preferred) trySlot(slot)?.let { return it }
                 }
                 return null
@@ -86,7 +86,7 @@ internal suspend fun placeAircraftTags(
 }
 
 private fun tagOrigin(point: ScreenPoint, text: TagText, slot: Int, metrics: TagLayoutMetrics): Pair<Double, Double> {
-    val distance = metrics.symbolRadius + metrics.gap * if (slot < 4) 1 else 3
+    val distance = metrics.symbolRadius + metrics.gap * (1 + 2 * (slot / 4))
     val left = when (slot % 4) {
         0 -> point.xPixels + distance
         1 -> point.xPixels - distance - text.width

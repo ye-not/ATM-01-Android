@@ -1,6 +1,7 @@
 package com.yenot.atm01.ui.settings
 
 import androidx.activity.compose.BackHandler
+import com.yenot.atm01.ui.main.display
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -144,7 +145,7 @@ internal fun SettingsScreen(
                         }
                         "HISTORY" -> DataStorage(draft,enabled,onEdit)
                         "EVENTS" -> Section("LOCAL EMERGENCY") {
-                            SettingChoice("Local alerts",draft.values.radar.alertRadius,AlertRadius.entries,enabled,{ it.label }) { radius ->
+                            SettingChoice("Local alerts",draft.values.radar.alertRadius,AlertRadius.entries,enabled,{ it.display(draft.values.distanceUnit) }) { radius ->
                                 onEdit { it.copy(values = it.values.copy(radar = it.values.radar.copy(alertRadius = radius))) }
                             }
                             Text("Radius from REFERENCE · OFF mutes local alerts, markings and journal stay active.")
@@ -216,7 +217,6 @@ private fun RadarConfiguration(draft: SettingsDraft, enabled: Boolean, onEdit: (
 @Composable
 private fun RadarPresentation(draft: SettingsDraft, enabled: Boolean, onEdit: ((SettingsDraft) -> SettingsDraft) -> Unit) {
     val radar = draft.values.radar
-    val unit = draft.values.altitudeUnit.filterUnit
     fun editRadar(change: RadarPreferences.() -> RadarPreferences) {
         onEdit { it.copy(values = it.values.copy(radar = it.values.radar.change())) }
     }
@@ -230,21 +230,9 @@ private fun RadarPresentation(draft: SettingsDraft, enabled: Boolean, onEdit: ((
         SettingChoice("Aircraft trails", radar.trailMode, RadarTrailMode.entries, enabled, { it.label }) { mode ->
             editRadar { copy(trailMode = mode) }
         }
-        SettingChoice("Alert radius", radar.alertRadius, AlertRadius.entries, enabled, { it.label }) { radius ->
+        SettingChoice("Alert radius", radar.alertRadius, AlertRadius.entries, enabled, { it.display(draft.values.distanceUnit) }) { radius ->
             editRadar { copy(alertRadius = radius) }
         }
-        SettingSwitch("Show ground targets", radar.filters.showGround, enabled) { show ->
-            editRadar { copy(filters = filters.copy(showGround = show)) }
-        }
-        SignedDecimalField("Minimum altitude (${unit.name})", draft.minimumAltitude, enabled, draft.altitudeError != null) { value ->
-            onEdit { it.copy(minimumAltitude = value) }
-        }
-        SignedDecimalField("Maximum altitude (${unit.name})", draft.maximumAltitude, enabled, draft.altitudeError != null) { value ->
-            onEdit { it.copy(maximumAltitude = value) }
-        }
-        Text(draft.altitudeError ?: "Leave either limit blank to disable it.",
-            color = if (draft.altitudeError == null) AtmColors.TextSecondary else AtmColors.Warning,
-            style = AtmTypography.Status)
     }
 }
 

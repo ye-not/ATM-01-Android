@@ -170,7 +170,7 @@ class RadarTestActivity : MainActivity() {
         val fixedRange = scenario in listOf("tags","dense","categories","states")
         if (tags == null && vectors == null && trails == null && !mapScenario && !fixedRange) return stored
         return ScenarioSettings(stored) {
-            val base = if (mapScenario || fixedRange) InstrumentSettings() else this
+            val base = if (mapScenario || fixedRange) InstrumentSettings(radar = com.yenot.atm01.core.domain.settings.RadarPreferences()) else this
             val updated = base.copy(radar = base.radar.copy(
                 dataTagMode = tags ?: base.radar.dataTagMode,
                 vectorMode = vectors ?: base.radar.vectorMode,

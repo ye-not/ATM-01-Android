@@ -31,6 +31,12 @@ internal fun MapSettings(draft: SettingsDraft, enabled: Boolean, edit: ((Setting
         Text("© OpenStreetMap contributors   ·   ODbL 1.0   ·   openstreetmap.org/copyright")
         Text("Global aviation catalog   ·   OurAirports   ·   Public Domain   ·   2026-12-13")
         HorizontalDivider(color = AtmColors.Border)
+        SettingSwitch("NAV airports", draft.values.navAirports, enabled) { on ->
+            edit { it.copy(values = it.values.copy(navAirports = on)) }
+        }
+        SettingSwitch("GEO airports", draft.values.geoAirports, enabled) { on ->
+            edit { it.copy(values = it.values.copy(geoAirports = on)) }
+        }
         SettingChoice("Tile cache", draft.values.cacheMiB, MapCacheSize.entries.map { it.mib }, enabled,
             { if (it < 1024) "$it MiB" else "${it/1024} GiB" }) { size ->
             edit { it.copy(values = it.values.copy(cacheMiB = size)) }

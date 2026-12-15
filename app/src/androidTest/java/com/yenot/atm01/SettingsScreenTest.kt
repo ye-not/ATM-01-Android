@@ -7,6 +7,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -45,7 +46,7 @@ class SettingsScreenTest {
             composeRule.onNodeWithText("APPLY").performClick()
             waitForText("SETTINGS")
             assertEquals(ObservationCenter(-33.45, 70.5), runBlocking { repository.settings.first() }.observationCenter)
-            waitForText("REFERENCE -33.45000, 70.50000")
+            composeRule.onNodeWithText("REFERENCE -33.45000, 70.50000").assertDoesNotExist()
             waitForText("CENTER -33.45000, 70.50000")
 
             open()
@@ -62,7 +63,7 @@ class SettingsScreenTest {
         }
         ActivityScenario.launch(MainActivity::class.java).use {
             waitForText("CENTER 55.97250, 37.41306")
-            waitForText("REFERENCE 55.97250, 37.41306")
+            composeRule.onNodeWithText("REFERENCE 55.97250, 37.41306").assertDoesNotExist()
             assertEquals(ObservationCenter(-33.45,70.5),runBlocking { repository.settings.first() }.observationCenter)
         }
     }
@@ -133,11 +134,15 @@ class SettingsScreenTest {
             choose("Aircraft vectors: 1 MIN", "2 MIN")
             choose("Aircraft trails: 5 MIN", "10 MIN")
             choose("Alert radius: 200 NM", "50 NM")
-            composeRule.onNodeWithText("Show ground targets").performScrollTo().performClick()
+            composeRule.onNodeWithText("APPLY").performClick()
+            waitControl("Show ground targets")
+            clickControl("Radar filters")
             field("Minimum altitude (FT)").performScrollTo().performTextReplacement("-100")
             field("Maximum altitude (FT)").performScrollTo().performTextReplacement("1000")
             composeRule.onNodeWithText("APPLY").performClick()
-            waitForText("FILTER ACTIVE · GROUND HIDDEN · MIN -100 FT · MAX 1000 FT")
+            waitControl("Show ground targets")
+            waitControl("Clear minimum altitude")
+            waitControl("Clear maximum altitude")
             clickControl("Aircraft tags: FULL")
             clickControl("Aircraft vectors: 2 MIN")
             clickControl("Aircraft trails: 10 MIN")
@@ -147,12 +152,19 @@ class SettingsScreenTest {
             composeRule.onAllNodesWithText("20 NM").assertCountEquals(2)
         }
         ActivityScenario.launch(MainActivity::class.java).use {
-            waitForText("FILTER ACTIVE · GROUND HIDDEN · MIN -100 FT · MAX 1000 FT")
+            waitControl("Show ground targets")
+            waitControl("Clear minimum altitude")
+            waitControl("Clear maximum altitude")
             composeRule.onAllNodesWithText("20 NM").assertCountEquals(2)
             composeRule.onNodeWithContentDescription("Aircraft tags: OFF").assertExists()
             composeRule.onNodeWithContentDescription("Aircraft vectors: 5 MIN").assertExists()
             composeRule.onNodeWithContentDescription("Aircraft trails: 15 MIN").assertExists()
             composeRule.onNodeWithContentDescription("Alert radius: 100 NM").assertExists()
+            clickControl("Clear minimum altitude")
+            composeRule.waitUntil(5000) { runBlocking { repository.settings.first() }.radar.filters.minimumAltitudeMeters == null }
+            clickControl("Radar filters")
+            composeRule.onNodeWithText("CLEAR ALL").performClick()
+            composeRule.waitUntil(5000) { !runBlocking { repository.settings.first() }.radar.filters.isActive }
             open()
             composeRule.onNodeWithText("RESET DEFAULTS").performClick()
             composeRule.onNodeWithText("RESET").performClick()
@@ -179,6 +191,10 @@ class SettingsScreenTest {
     private fun choose(description: String, option: String) {
         composeRule.onNodeWithContentDescription(description).performScrollTo().performClick()
         composeRule.onNodeWithText(option).performClick()
+    }
+
+    private fun waitControl(label: String) {
+        composeRule.waitUntil(5000) { composeRule.onAllNodesWithContentDescription(label).fetchSemanticsNodes().isNotEmpty() }
     }
 
     private fun waitForText(text: String) {

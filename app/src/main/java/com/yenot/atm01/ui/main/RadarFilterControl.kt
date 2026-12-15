@@ -36,13 +36,21 @@ internal fun RadarFilterControl(
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
     RadarZoomButton("FILTER", "Radar filters", sendInput != null) { open = true }
-    if (filters.isActive) {
-        Text(
-            text = filterStatus(filters, unit),
-            modifier = Modifier.padding(start = AtmDimensions.SpaceXs),
-            color = AtmColors.Caution,
-            style = AtmTypography.Status
-        )
+    fun clear(next: RadarFilters) {
+        sendInput?.invoke(RadarInputMapper.FILTERS, InputAction.SetFilters(next))
+    }
+    if (!filters.showGround) RadarZoomButton("NO GND ×","Show ground targets",sendInput != null) {
+        clear(filters.copy(showGround = true))
+    }
+    filters.minimumAltitudeMeters?.let { min ->
+        RadarZoomButton("≥${altitudeText(min,unit)} ${unit.name} ×","Clear minimum altitude",sendInput != null) {
+            clear(filters.copy(minimumAltitudeMeters = null))
+        }
+    }
+    filters.maximumAltitudeMeters?.let { max ->
+        RadarZoomButton("≤${altitudeText(max,unit)} ${unit.name} ×","Clear maximum altitude",sendInput != null) {
+            clear(filters.copy(maximumAltitudeMeters = null))
+        }
     }
     if (open && sendInput != null) {
         RadarFilterDialog(filters, unit, onDismiss = { open = false }) {
@@ -114,7 +122,7 @@ private fun RadarFilterDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = { onApply(RadarFilters()) }) { Text("RESET") }
+            TextButton(onClick = { onApply(RadarFilters()) }) { Text("CLEAR ALL") }
             TextButton(onClick = onDismiss) { Text("CANCEL") }
         }
     )

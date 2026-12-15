@@ -168,7 +168,7 @@ class EventScreenTest {
         ui.onNodeWithText("Factory · 10 families · Mictronics · ODC-By 1.0").assertExists()
         capture("special")
         click("CLOSE")
-        click("CLOSE AIRCRAFT")
+        ui.onNodeWithContentDescription("Clear aircraft selection").performClick()
         ui.waitUntil(5000) { !vm.state.value.radar.followEnabled && vm.state.value.radar.selectedTrackKey == null }
         click("DIAG")
         click("STOP")

@@ -119,6 +119,15 @@ class RadarFollowTest {
             listOf(placement), listOf(mark, other), 18f))
     }
 
+    @Test fun repeatedTapCyclesCoincidentAircraft() {
+        val mark = com.yenot.atm01.core.domain.radar.RadarTargetMark(ScreenPoint(10.0, 10.0),
+            com.yenot.atm01.core.domain.radar.AircraftSymbol.AIRPLANE, null, TrackState.CURRENT, false, key)
+        val marks = listOf(mark, mark.copy(key = canonical))
+        val tap = androidx.compose.ui.geometry.Offset(10f, 10f)
+        assertEquals(canonical, hitRadarTarget(tap, emptyList(), marks, 18f, key))
+        assertEquals(key, hitRadarTarget(tap, emptyList(), marks, 18f, canonical))
+    }
+
     @Test fun changingSelectionCancelsApproach() = runBlocking {
         val model = model()
         model.updateAirspace(AirspaceSnapshot(targets = mapOf(key to track(),canonical to track(39.0))))

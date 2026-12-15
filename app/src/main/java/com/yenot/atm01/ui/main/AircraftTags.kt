@@ -36,12 +36,12 @@ internal data class TagStyle(val textPixels: Float, val padding: Double, val met
 
 private data class TagFields(
     val callsign: String?, val registration: String?, val icao24: String?,
-    val barometric: Double?, val geometric: Double?, val speed: Double?, val vertical: Double?
+    val barometric: Double?, val geometric: Double?, val speed: Double?, val vertical: Double?, val ground: Boolean?
 ) {
     constructor(aircraft: Aircraft) : this(
         aircraft.flight?.callsign, aircraft.identity.registration, aircraft.identity.icao24,
         aircraft.position?.barometricAltitudeMeters, aircraft.position?.geometricAltitudeMeters,
-        aircraft.motion.groundSpeedMetersPerSecond, aircraft.motion.verticalRateMetersPerSecond
+        aircraft.motion.groundSpeedMetersPerSecond, aircraft.motion.verticalRateMetersPerSecond, aircraft.motion.onGround
     )
 }
 

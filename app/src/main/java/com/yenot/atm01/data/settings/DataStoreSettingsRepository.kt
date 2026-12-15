@@ -68,6 +68,8 @@ internal class DataStoreSettingsRepository(
                 preferences[Keys.latitude] = center.latitudeDegrees
                 preferences[Keys.longitude] = center.longitudeDegrees
             }
+            preferences[Keys.navAirports] = settings.navAirports
+            preferences[Keys.geoAirports] = settings.geoAirports
             preferences[Keys.mapProfile] = settings.mapProfile.name
             preferences[Keys.cache] = settings.cacheMiB
             preferences[Keys.auto] = settings.autoLive
@@ -118,6 +120,8 @@ private fun Preferences.toSettings(): InstrumentSettings {
         this[Keys.maximumAltitude]?.takeIf { it.isFinite() })
     return InstrumentSettings(
         observationCenter = center,
+        navAirports = this[Keys.navAirports] ?: defaults.navAirports,
+        geoAirports = this[Keys.geoAirports] ?: defaults.geoAirports,
         mapProfile = enumOrDefault(Keys.mapProfile, defaults.mapProfile),
         cacheMiB = this[Keys.cache]?.takeIf { it in setOf(256,512,1024,2048,5120) } ?: defaults.cacheMiB,
         autoLive = this[Keys.auto] ?: true,
@@ -144,6 +148,8 @@ private inline fun <reified T : Enum<T>> Preferences.enumOrDefault(key: Preferen
     enumValues<T>().firstOrNull { it.name == this[key] } ?: default
 
 private object Keys {
+    val navAirports = booleanPreferencesKey("nav_airports")
+    val geoAirports = booleanPreferencesKey("geo_airports")
     val mapProfile = stringPreferencesKey("map_profile")
     val cache = androidx.datastore.preferences.core.intPreferencesKey("map_cache_mib")
     val latitude = doublePreferencesKey("center_latitude_degrees")
