@@ -29,15 +29,19 @@ internal fun LivePanel(live: LiveDiagnostics, synthetic: Boolean = false, config
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val title = if (synthetic) "LIVE · TEST DATA" else "LIVE"
-        val status = if (!synthetic && live.enabled > 0 && config?.pause != null) "PAUSED" else live.state.name
+        val status = if (!synthetic && live.enabled > 0 && config?.pause != null && live.working == 0) "PAUSED" else live.state.name
         Text("$title / $status    IN SESSION ${live.enabled}    WORKING ${live.working}    TARGETS ${live.targets}",
             style = AtmTypography.InstrumentTitle, color = color)
+        for ((id,response) in live.responses) {
+            Text("$id · normalized ${response.received} · accepted ${response.accepted} · stale ${response.stale} · future ${response.future} · duplicate ${response.duplicates} · missing ${response.missing} · other ${response.other}",
+                color = AtmColors.TextSecondary, style = AtmTypography.Status)
+        }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val columns = if (maxWidth >= 810.dp) 3 else if (maxWidth >= 540.dp) 2 else 1
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (line in live.providers.chunked(columns)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for (provider in line) ProviderCard(provider, Modifier.weight(1f), config?.takeIf { !synthetic && it.name == provider.name })
+                        for (provider in line) ProviderCard(provider, Modifier.weight(1f), config?.takeUnless { synthetic }?.let { root -> if (root.name == provider.name) root else root.channels.find { it.name == provider.name } })
                     }
                 }
             }
@@ -54,6 +58,7 @@ private fun ProviderCard(p: ProviderStats, modifier: Modifier, config: ProviderS
         !p.enabled && config?.enabled == true -> "READY" to AtmColors.Active
         !p.enabled -> "OFF" to AtmColors.TextInactive
         p.busy -> "REQUESTING" to AtmColors.Caution
+        p.streak > 0 && p.httpCode == 429 -> "RATE LIMITED" to AtmColors.Caution
         p.streak > 0 -> "RETRY" to AtmColors.Warning
         p.working -> "ACTIVE" to AtmColors.Active
         else -> "WAITING" to AtmColors.TextSecondary
@@ -65,10 +70,11 @@ private fun ProviderCard(p: ProviderStats, modifier: Modifier, config: ProviderS
             Text(label, color = color, style = AtmTypography.InstrumentTitle)
         }
         if (config != null) {
-            Metric("Key", if (config.hasKey) "SAVED" else "NONE")
+            Metric("Key", if (!config.keyRequired) "PUBLIC" else if (config.hasKey) "SAVED" else "NONE")
             Metric("Authorization", if (config.hasKey) config.auth else "—")
             Metric("Configured", "${if (config.enabled) "ON" else "OFF"} · ${config.seconds} s")
-            Metric("Local attempts / limit", "${config.used} / $LOCAL_LIMIT")
+            if (config.name == "ADS-B.fi") Metric("Local today", "${config.used} · 1/s max")
+            else Metric("Local attempts / limit", "${config.used} / ${config.limit}")
             config.pause?.let { Text(it, color = AtmColors.Caution, style = AtmTypography.Status) }
         }
         if (!p.enabled) return@Column
@@ -81,6 +87,7 @@ private fun ProviderCard(p: ProviderStats, modifier: Modifier, config: ProviderS
         Metric("Last error", p.httpCode?.let { "HTTP $it" } ?: p.error?.name ?: "—")
         Metric("Interval", String.format(Locale.ROOT, "%.1f s", p.intervalMs / 1000.0))
         Metric("Next attempt", if (config?.pause != null) "—" else p.next.stamp())
+        p.requested?.let { Metric("CENTER", String.format(Locale.ROOT,"%.4f %.4f",it.latitude,it.longitude)) }
         Metric("Radius", p.requested?.let {
             String.format(Locale.ROOT, "%.1f NM", it.radiusMeters / 1852) + if (p.partial) " · PARTIAL" else ""
         } ?: "—", p.partial)

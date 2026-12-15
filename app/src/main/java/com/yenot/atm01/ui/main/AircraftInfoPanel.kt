@@ -133,7 +133,7 @@ internal fun AircraftInfoPanel(
         HorizontalDivider(color = AtmColors.Border)
         AircraftInfoField(R.string.aircraft_departure, values.departure)
         AircraftInfoField(R.string.aircraft_destination, values.destination)
-        AircraftInfoField(R.string.aircraft_position_age, values.positionAge)
+        AircraftInfoField(R.string.aircraft_position_age, selectedAircraft?.providerId?.let { "$it · ${values.positionAge}" } ?: values.positionAge)
     }
 }
 

@@ -180,6 +180,7 @@ open class MainActivity : ComponentActivity() {
                                 modifier = contentModifier,
                                 versionName = packageInfo.versionName,
                                 onRadarInput = ::requestRadarInput,
+                                onViewport = viewModel::viewport,
                                 settings = settings,
                                 onSettings = viewModel::openSettings,
                                 onDiagnostics = { diagnosticsOpen = true },

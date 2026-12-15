@@ -189,7 +189,7 @@ internal fun SettingsScreen(
             text = { Text("This changes the draft. Select APPLY to save the defaults.") },
             confirmButton = {
                 TextButton(onClick = {
-                    if (provider != null) edit = ProviderEdit(false, 20)
+                    if (provider != null) edit = ProviderEdit(false, 15, public = PublicOptions())
                     onEdit { SettingsDraft(InstrumentSettings(), resetRange = true) }
                     confirmReset = false
                 }) { Text("RESET") }

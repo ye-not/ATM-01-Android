@@ -52,7 +52,8 @@ internal val pollSeconds = listOf(10, 15, 20, 30, 60)
 internal fun validToken(value: String) = value.length in 1..4096 && value.all { it.code in 33..126 }
 
 internal class ProviderEdit(val enabled: Boolean, val seconds: Int, val replacement: String? = null,
-                            val remove: Boolean = false)
+                            val remove: Boolean = false, val public: PublicOptions? = null,
+                            val editFly: Boolean = true)
 
 internal class ProviderVault(
     directory: File,
@@ -79,7 +80,7 @@ internal class ProviderVault(
 
     fun read(): ProviderEdit {
         check(!pending.exists())
-        if (!file.hasStoredData()) return ProviderEdit(false, 20)
+        if (!file.hasStoredData()) return ProviderEdit(false, 15)
         return readStored()
     }
 

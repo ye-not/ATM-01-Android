@@ -20,10 +20,13 @@ data class TrackedAircraft(
     val lastObservedAt: Instant?,
     val trackedSince: Instant,
     val state: TrackState,
-    val promotedFrom: Map<TrackKey, Instant> = emptyMap()
+    val promotedFrom: Map<TrackKey, Instant> = emptyMap(),
+    val squawkAt: Instant? = if (latestObservation.squawk == null) null
+        else latestObservation.lastSeenAt ?: latestObservation.position?.updatedAt
 ) {
     /** Metadata and the last usable position are separate cohorts. Motion follows the position cohort. */
     fun aircraftForDisplay(): Aircraft = latestObservation.copy(
+        providerId = positionObservation?.providerId ?: latestObservation.providerId,
         position = positionObservation?.position,
         motion = positionObservation?.motion ?: AircraftMotion()
     )

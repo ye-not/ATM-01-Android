@@ -81,11 +81,29 @@ class MainScreenViewModel internal constructor(
     private val dispatcher: CommandDispatcher = DefaultCommandDispatcher(listOf(RadarCommandHandler()))
     private val radarStateMutex = Mutex()
     internal val events = eventContext?.let { com.yenot.atm01.data.EventDesk(it,viewModelScope,settings) { state.value.radar } }
+    private val cornerFactor = MutableStateFlow(if (eventContext == null) 1.0 else 0.0)
+    internal fun viewport(size: androidx.compose.ui.unit.IntSize) {
+        if (size.width > 0 && size.height > 0) {
+            cornerFactor.value = com.yenot.atm01.core.domain.radar.RadarViewport(
+                size.width.toDouble(),size.height.toDouble(),1.0).maxCornerDistanceMeters
+        }
+    }
+
     private val sources = readRecording?.let { loader ->
-        val queries = state.filter { approach?.isActive != true }.map {
-            val center = it.radar.navigation.center
-            AircraftQuery(center.latitudeDegrees, center.longitudeDegrees, it.radar.rangeMeters)
-        }.distinctUntilChanged()
+        val queries = kotlinx.coroutines.flow.combine(state,cornerFactor.filter { it > 0.0 }) { frame, factor ->
+            val radar = frame.radar
+            val center = radar.navigation.center
+            AircraftQuery(center.latitudeDegrees, center.longitudeDegrees,
+                radar.rangeMeters * factor * if (radar.followEnabled) 1.05 else 1.0) to radar.followEnabled
+        }.filter { approach?.isActive != true }.distinctUntilChanged { old, next ->
+            val x = old.first
+            val y = next.first
+            // Keep a moving FOLLOW center inside the requested margin without cancelling every frame.
+            old == next || (old.second && next.second && x.radiusMeters == y.radiusMeters &&
+                com.yenot.atm01.core.domain.geo.SphericalGeodesy.inverse(
+                    com.yenot.atm01.core.model.GeoPoint(x.latitude,x.longitude),
+                    com.yenot.atm01.core.model.GeoPoint(y.latitude,y.longitude)).distanceMeters <= x.radiusMeters / 21)
+        }.map { it.first }
         InstrumentSources(viewModelScope, loader, { state.value.radar.navigation.reference }, liveEntry, queries, providers, events) { frame ->
             radarStateMutex.withLock {
                 val current = mutableState.value
@@ -246,7 +264,7 @@ class MainScreenViewModel internal constructor(
             considerStartup()
             while (true) {
                 kotlinx.coroutines.delay(60_000)
-                if (providers.state.value.used > 0) providers.refreshLimit()
+                providers.refreshLimit()
                 considerStartup()
             }
         }

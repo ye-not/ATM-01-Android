@@ -164,6 +164,18 @@ class AircraftTracker(
             reported.add(key)
             val time = observation.position?.updatedAt
             val previousTime = tracks[key]?.positionObservation?.position?.updatedAt
+            val previousFix = tracks[key]?.positionObservation
+            // A live transponder cannot cross continents between consecutive fixes.
+            // Use escape velocity as a deliberately loose physical bound, with one second
+            // for timestamp quantization. Do not compare stale tracks or simulator jumps.
+            if (previousTime != null && time != null && time > previousTime &&
+                observation.providerId in providerLimits && previousFix?.providerId in providerLimits &&
+                tracks[key]?.state == TrackState.CURRENT) {
+                val seconds = Duration.between(previousTime,time).toMillis()/1000.0
+                val meters = com.yenot.atm01.core.domain.geo.SphericalGeodesy.inverse(
+                    previousFix!!.position!!.coordinates,observation.position!!.coordinates).distanceMeters
+                if (meters > 11200.0 * (seconds + 1)) { other++; continue }
+            }
             update(key, observation, now)
             when {
                 time == null -> missing++
@@ -267,15 +279,49 @@ class AircraftTracker(
         val next = candidate.latestObservation
         val nextTime = next.lastSeenAt ?: next.position?.updatedAt
         val oldTime = observations.lastSeenAt ?: observations.position?.updatedAt
-        val nextMetadata = if (next.copy(receivedAt = observations.receivedAt) != observations &&
+        val primary = if (next.copy(receivedAt = observations.receivedAt) != observations &&
             (isNewer(nextTime, oldTime, next.receivedAt, observations.receivedAt) ||
                 nextTime == oldTime && next.receivedAt > observations.receivedAt)
         ) next else observations
+        val secondary = if (primary === next) observations else next
+        val newerCode = next.squawk != null && (observations.squawk == null ||
+            candidate.squawkAt?.let { old.squawkAt == null || it > old.squawkAt } == true)
+        val nextMetadata = if (primary.providerId == null || secondary.providerId == null) primary else
+            primary.copy(squawk = if (newerCode) next.squawk else observations.squawk,
+                identity = primary.identity.copy(
+                registration = primary.identity.registration ?: secondary.identity.registration,
+                aircraftType = primary.identity.aircraftType ?: secondary.identity.aircraftType,
+                category = primary.identity.category ?: secondary.identity.category),
+                flight = primary.flight.copy(callsign = primary.flight.callsign ?: secondary.flight.callsign))
         val currentFix = old.positionObservation
         val nextFix = candidate.positionObservation
         val position = when {
             nextFix == null -> currentFix
             currentFix == null -> nextFix
+            nextFix.providerId != null && currentFix.providerId != null &&
+                nextFix.position?.updatedAt != null && nextFix.position?.updatedAt == currentFix.position?.updatedAt -> {
+                val preferNext = when {
+                    nextFix.mlat == true && currentFix.adsb == true -> false
+                    currentFix.mlat == true && nextFix.adsb == true -> true
+                    else -> nextFix.providerId == "adsb.fi" && currentFix.providerId != "adsb.fi"
+                }
+                val best = if (preferNext) nextFix else currentFix
+                val extra = if (preferNext) currentFix else nextFix
+                val pos = best.position!!
+                val other = extra.position!!
+                val motion = best.motion
+                if (pos.coordinates != other.coordinates ||
+                    motion.onGround != null && extra.motion.onGround != null && motion.onGround != extra.motion.onGround) best
+                else best.copy(position = pos.copy(
+                    barometricAltitudeMeters = pos.barometricAltitudeMeters ?: other.barometricAltitudeMeters,
+                    geometricAltitudeMeters = pos.geometricAltitudeMeters ?: other.geometricAltitudeMeters),
+                    motion = motion.copy(
+                        groundSpeedMetersPerSecond = motion.groundSpeedMetersPerSecond ?: extra.motion.groundSpeedMetersPerSecond,
+                        trackDegrees = motion.trackDegrees ?: extra.motion.trackDegrees,
+                        headingDegrees = motion.headingDegrees ?: extra.motion.headingDegrees,
+                        verticalRateMetersPerSecond = motion.verticalRateMetersPerSecond ?: extra.motion.verticalRateMetersPerSecond,
+                        onGround = motion.onGround ?: extra.motion.onGround))
+            }
             nextFix.position == currentFix.position && nextFix.motion == currentFix.motion -> currentFix
             isNewer(nextFix.position?.updatedAt, currentFix.position?.updatedAt, nextFix.receivedAt, currentFix.receivedAt) -> nextFix
             else -> currentFix
@@ -284,6 +330,7 @@ class AircraftTracker(
         else position.position?.updatedAt
         return old.copy(
             latestObservation = nextMetadata,
+            squawkAt = if (newerCode) candidate.squawkAt else old.squawkAt,
             positionObservation = position,
             lastObservedAt = evidence,
             trackedSince = minOf(old.trackedSince, candidate.trackedSince)

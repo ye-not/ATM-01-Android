@@ -28,6 +28,10 @@ import android.widget.EditText
 internal fun FlightCredit() {
     val text = buildAnnotatedString {
         withStyle(SpanStyle(textDecoration = TextDecoration.Underline)) {
+            withLink(LinkAnnotation.Url("https://adsb.fi/")) { append("adsb.fi") }
+            append(" · ")
+            withLink(LinkAnnotation.Url("https://www.adsb.lol/docs/open-data/api")) { append("adsb.lol ODbL") }
+            append(" · ")
             withLink(LinkAnnotation.Url("https://flyitalyadsb.com/")) { append("FlyItalyADSB") }
             append("  ·  ")
             withLink(LinkAnnotation.Url("https://creativecommons.org/licenses/by-sa/4.0/")) { append("CC BY-SA 4.0") }
@@ -51,11 +55,15 @@ internal fun DataSources(saved: ProviderSetting, draft: ProviderEdit?, enabled: 
         focus.clearFocus(force = true)
         keyboard?.hide()
     }
+    val options = draft?.public ?: saved.public
+    fun updatePublic(next: PublicOptions) {
+        change(ProviderEdit(active,seconds,token,removed,next,draft?.editFly ?: false))
+    }
     val editable = enabled && saved.fault != "LOADING"
     Section("DATA SOURCES") {
         FlightCredit()
         SettingSwitch("FlyItalyADSB · FREE", active, editable && ready) {
-            change(ProviderEdit(it, seconds, token, removed))
+            change(ProviderEdit(it, seconds, token, removed, options))
         }
         val key = when {
             removed -> "DELETE PENDING"
@@ -67,22 +75,30 @@ internal fun DataSources(saved: ProviderSetting, draft: ProviderEdit?, enabled: 
         saved.pause?.let { Text(it, color = AtmColors.Caution, style = AtmTypography.Status) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton({ entering = true }, enabled = editable) { Text(if (ready) "REPLACE KEY" else "ENTER KEY") }
-            OutlinedButton({ change(ProviderEdit(false, seconds, remove = true)) },
+            OutlinedButton({ change(ProviderEdit(false, seconds, remove = true, public = options)) },
                 enabled = editable && (ready || saved.fault != null)) { Text("DELETE KEY") }
         }
         SettingChoice("Poll interval", seconds, pollSeconds, editable, { "$it s" }) {
-            change(ProviderEdit(active, it, token, removed))
+            change(ProviderEdit(active, it, token, removed, options))
         }
         Text("LOCAL 32 DAYS   ${saved.used} / $LOCAL_LIMIT   ·   FREE 300000 / MONTH",
             color = AtmColors.TextSecondary, style = AtmTypography.InstrumentLabel)
         Text("Local attempts only. Other clients may use the same quota. Applying changes stops real LIVE.",
             color = AtmColors.TextSecondary, style = AtmTypography.Status)
-        for (provider in unavailableProviders) {
-            Text("${provider.name}   /   OFF · ${provider.reason}", color = AtmColors.Caution, style = AtmTypography.InstrumentLabel)
+        SettingSwitch("ADS-B.fi · personal use only", options.fi, editable) { updatePublic(options.copy(fi = it)) }
+        SettingChoice("ADS-B.fi interval", options.seconds, fiIntervals, editable, { "$it s" }) {
+            updatePublic(options.copy(seconds = it))
+        }
+        SettingSwitch("ADS-B.lol · 180 s · 500/day per IP", options.lol, editable) {
+            updatePublic(options.copy(lol = it))
+        }
+        for (channel in saved.channels) {
+            Text("${channel.name} · local today ${channel.used}  ${channel.pause.orEmpty()}",
+                color = AtmColors.TextSecondary, style = AtmTypography.Status)
         }
     }
     if (entering) KeyEntry(::dismiss) {
-        change(ProviderEdit(active, seconds, it))
+        change(ProviderEdit(active, seconds, it, public = options))
         dismiss()
     }
 }

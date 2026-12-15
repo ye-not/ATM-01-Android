@@ -77,6 +77,31 @@ class MultiSourceLiveTest {
         assertEquals(3, frame.history.tracks.getValue(key).size)
     }
 
+    @Test fun liveQualityTieSupplementAndImpossibleJump() = runTest {
+        val fi = Provider("adsb.fi")
+        val merged = MultiSourceLive(listOf(fi,b))
+        val policy = TrackingPolicy(Duration.ofSeconds(10),Duration.ofSeconds(20),Duration.ofSeconds(40),10,
+            liveIntervals = mapOf("adsb.fi" to 10000L,"b" to 15000L))
+        tracker = AircraftTracker("live",policy,TrackingClock { TrackingTime(time,Duration.ZERO) },
+            StandardTestDispatcher(testScheduler))
+        backgroundScope.launch { tracker.collect(merged,query) }
+        runCurrent()
+        send(b,b.fix(8,code = "7700"))
+        send(fi,fi.fix(8,code = "1200").copy(identity = AircraftIdentity("2","abc123"),
+            motion = AircraftMotion(headingDegrees = 90.0)))
+        val track = frame.targets.getValue(key)
+        assertEquals("adsb.fi",track.positionObservation?.providerId)
+        assertEquals("SAME",track.latestObservation.identity.registration)
+        assertEquals(8.0,track.positionObservation?.motion?.groundSpeedMetersPerSecond)
+        assertTrue(frame.emergencies.isNotEmpty())
+        send(b,b.fix(9))
+        assertEquals("7700",frame.targets.getValue(key).latestObservation.squawk)
+        assertEquals(8.0,frame.targets.getValue(key).positionObservation?.position?.longitude)
+        assertEquals(1,tracker.responses["b"]?.other)
+        send(b,b.fix(9).copy(position = AircraftPosition(55.0,8.0001,updatedAt = Instant.ofEpochSecond(9))))
+        assertEquals("b",frame.targets.getValue(key).positionObservation?.providerId)
+    }
+
     @Test
     fun lateAndRepeatedFixesPreserveMotionAndHistory() = runTest {
         start()

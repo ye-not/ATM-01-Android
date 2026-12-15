@@ -91,7 +91,8 @@ fun RadarDisplay(
     testData: Boolean = false,
     settings: InstrumentSettings = InstrumentSettings(),
     motionTime: (() -> TrackingPredictionTime)? = null,
-    mapTiles: MapTiles? = null
+    mapTiles: MapTiles? = null,
+    onViewport: (IntSize) -> Unit = {}
 ) {
     if (state.openSite == 0L) PlacesDialog(state) {
         onRadarInput?.invoke(RadarInputMapper.PLACES, InputAction.Place(it))
@@ -200,7 +201,7 @@ fun RadarDisplay(
         }
 
         RadarScope(ranges, state, onRadarInput, testData, TagUnits(settings), motionTime, mapTiles, settings.vectorAnimation,
-            Modifier.weight(1f).fillMaxWidth())
+            Modifier.onSizeChanged(onViewport).weight(1f).fillMaxWidth())
     }
 }
 

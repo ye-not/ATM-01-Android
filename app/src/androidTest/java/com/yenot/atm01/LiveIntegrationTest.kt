@@ -78,7 +78,13 @@ class LiveIntegrationTest {
             capture("radar")
             val range = radar.rangeMeters
             compose.onNodeWithContentDescription("Zoom radar in").performClick()
-            until { radar.rangeMeters < range && live.providers.first().requested!!.radiusMeters < range }
+            val viewport = scope.fetchSemanticsNode().size
+            until {
+                val radius = RadarGeometry(radar.navigation.center,viewport.width.toDouble(),
+                    viewport.height.toDouble(),radar.rangeMeters).viewport.maxCornerDistanceMeters
+                val expected = kotlin.math.ceil(radius * 1.05 / 1852.0) * 1852.0
+                radar.rangeMeters < range && live.providers.first().requested?.radiusMeters == expected
+            }
             compose.onNodeWithContentDescription("Zoom radar out").performClick()
             compose.onNodeWithContentDescription("Recenter radar").performClick()
             until { !radar.followEnabled && radar.navigation.center == radar.navigation.reference }

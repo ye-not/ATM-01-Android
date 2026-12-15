@@ -303,6 +303,8 @@ private fun eventHeight(baro: Double?, geo: Double?, unit: AltitudeUnit): String
         var activeOnly by remember(tab) { mutableStateOf(false) }
         var byGroup by remember(tab) { mutableStateOf(false) }
         val enabled = options.rules.filter { it.topic == Topic.SPECIAL && it.enabled }.flatMap { it.values }.toSet()
+        val catalog = if (special) remember(query,activeOnly,enabled,byGroup) { types.filter { it.matches(query) && (!activeOnly || it.codes.any(enabled::contains)) }
+                    .sortedBy { if (byGroup) it.group else it.maker.ifEmpty { "~" } } } else emptyList()
         LazyColumn(Modifier.weight(1f)) {
             if (special) {
                 item {
@@ -312,8 +314,7 @@ private fun eventHeight(baro: Double?, geo: Double?, unit: AltitudeUnit): String
                         TextButton(onClick = { byGroup = !byGroup }) { Text(if (byGroup) "CATEGORY" else "MAKER") }
                     }
                 }
-                items(remember(query,activeOnly,enabled,byGroup) { types.filter { it.matches(query) && (!activeOnly || it.codes.any(enabled::contains)) }
-                    .sortedBy { if (byGroup) it.group else it.maker.ifEmpty { "~" } } }, key = { it.id }) { family ->
+                items(catalog, key = { it.id }) { family ->
                     val all = family.codes.all(enabled::contains)
                     TextButton(onClick = { save(options.select(family,family.codes,!all)) }) {
                         Text((if (all) "✓ " else "+ ") + family.maker + " " + family.model + " · " + family.group)

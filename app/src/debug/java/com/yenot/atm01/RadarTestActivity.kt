@@ -166,9 +166,11 @@ class RadarTestActivity : MainActivity() {
         val vectors = RadarVectorMode.entries.firstOrNull { it.name == intent.getStringExtra("vectorMode") }
         val trails = RadarTrailMode.entries.firstOrNull { it.name == intent.getStringExtra("trailMode") }
         val mapScenario = scenario in listOf("map","vko","sim-normal")
-        if (tags == null && vectors == null && trails == null && !mapScenario) return stored
+        // These fixtures place targets at fractions of the default range.
+        val fixedRange = scenario in listOf("tags","dense","categories","states")
+        if (tags == null && vectors == null && trails == null && !mapScenario && !fixedRange) return stored
         return ScenarioSettings(stored) {
-            val base = if (mapScenario) InstrumentSettings() else this
+            val base = if (mapScenario || fixedRange) InstrumentSettings() else this
             val updated = base.copy(radar = base.radar.copy(
                 dataTagMode = tags ?: base.radar.dataTagMode,
                 vectorMode = vectors ?: base.radar.vectorMode,

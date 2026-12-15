@@ -239,7 +239,7 @@ class OperationalLiveTest {
         val initial = manager()
         initial.load()
         assertNull(initial.session())
-        assertTrue(unavailableProviders.size == 2 && unavailableProviders.none { it.enabled || it.available })
+        assertTrue(initial.state.value.channels.size == 2 && initial.state.value.channels.all { it.available && !it.enabled && !it.keyRequired })
         initial.apply(ProviderEdit(true, 15, token))
         val fresh = manager()
         fresh.load()
@@ -264,6 +264,52 @@ class OperationalLiveTest {
         assertFalse(fresh.state.value.hasKey)
         assertNull(vault.read().replacement)
         assertEquals(1, fresh.state.value.used)
+    }
+
+    @Test fun viewportRequestUsesCenterNotDistantReference() = runBlocking {
+        val sent = CompletableDeferred<String>()
+        val provider = manager(AircraftHttp { url, _ -> sent.complete(url.path); awaitCancellation() })
+        provider.load()
+        provider.apply(ProviderEdit(false,15,public = PublicOptions(fi = true),editFly = false))
+        val atl = GeoPoint(33.6367,-84.4281)
+        val radar = com.yenot.atm01.ui.main.RadarUiState(rangeMeters = 10000.0,distanceUnit = DistanceUnit.KM,
+            navigation = com.yenot.atm01.core.domain.radar.RadarNavigation(center = atl))
+        val model = withContext(Dispatchers.Main) {
+            MainScreenViewModel(MainScreenState(radar = radar),providers = provider,readRecording = { error("unused") })
+        }
+        try {
+            withContext(Dispatchers.Main) {
+                model.viewport(androidx.compose.ui.unit.IntSize(900,600))
+                model.controlSource(SourceAction.LaunchLive)
+            }
+            assertEquals("/api/v3/lat/33.6367/lon/-84.4281/dist/10",withTimeout(5000) { sent.await() })
+        } finally { model.viewModelScope.cancel() }
+    }
+
+    @Test fun publicProvidersReserveAndRecoverIndependently() = runBlocking {
+        val calls = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        val fake = AircraftHttp { url, key ->
+            assertNull(key)
+            calls.add(url.host)
+            if (url.host.endsWith(".lol")) HttpReply(429,retryAfter = "600")
+            else HttpReply(200,"""{"now":$time,"ac":[]}""")
+        }
+        val providers = manager(fake)
+        providers.load()
+        providers.apply(ProviderEdit(false,15,public = PublicOptions(true,2,true),editFly = false))
+        val session = checkNotNull(providers.session())
+        val responses = withTimeout(6000) { session.live.observeAircraft(query).take(2).toList() }
+        assertEquals(2,calls.size)
+        assertTrue(responses.any { it is DataSourceEvent.Snapshot } && responses.any { it is DataSourceEvent.Failure })
+        val restored = manager(fake)
+        restored.load()
+        assertTrue(restored.state.value.channels.all { it.used == 1 })
+        assertNotNull(restored.session())
+        val day = LiveBudget(1,500)
+        val start = Instant.parse("2026-12-01T00:00:00Z").toEpochMilli()
+        repeat(500) { assertEquals(0L,day.reserve(start+it*1000L,1000L)) }
+        assertTrue(day.reserve(start+800000,1000)>0)
+        assertEquals(0L,day.reserve(start+86400000,1000))
     }
 
     @Test fun startStopAndDisableWithFakeTransport() = runBlocking {

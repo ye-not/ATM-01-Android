@@ -44,7 +44,8 @@ fun MainScreen(
     onDiagnostics: (() -> Unit)? = null,
     testData: Boolean = false,
     motionTime: (() -> TrackingPredictionTime)? = null,
-    mapTiles: MapTiles? = null
+    mapTiles: MapTiles? = null,
+    onViewport: (androidx.compose.ui.unit.IntSize) -> Unit = {}
 ) {
     val indicators = state.system.toIndicators()
     BoxWithConstraints(modifier.background(AtmColors.Background)) {
@@ -62,7 +63,7 @@ fun MainScreen(
                 onDiagnostics = onDiagnostics
             )
             RadarAndAircraftPanel(state, isLandscape, Modifier.weight(1f).fillMaxWidth(), onRadarInput, settings,
-                testData, motionTime, mapTiles)
+                testData, motionTime, mapTiles, onViewport)
             SystemStatusBar(
                 indicators = indicators,
                 versionName = versionName,
@@ -85,14 +86,15 @@ private fun RadarAndAircraftPanel(
     settings: InstrumentSettings,
     testData: Boolean,
     motionTime: (() -> TrackingPredictionTime)?,
-    mapTiles: MapTiles?
+    mapTiles: MapTiles?,
+    onViewport: (androidx.compose.ui.unit.IntSize) -> Unit
 ) {
     val trackedCount = state.radar.airspace.trackedCount
     val positionTime = remember(motionTime) { { motionTime?.invoke()?.now ?: Instant.now() } }
     if (isLandscape) {
         Row(modifier) {
             RadarDisplay(state.radar, Modifier.weight(0.7f).fillMaxHeight(), onRadarInput, testData, settings, motionTime,
-                mapTiles)
+                mapTiles, onViewport)
             if (state.radar.openSite?.let { it != 0L } == true) {
                 SitePanel(state.radar, Modifier.weight(if (isLandscape) 0.3f else 1f)
                     .fillMaxSize().padding(AtmDimensions.SpaceMd)) {
@@ -117,7 +119,7 @@ private fun RadarAndAircraftPanel(
     } else {
         Column(modifier) {
             RadarDisplay(state.radar, Modifier.weight(1f).fillMaxWidth(), onRadarInput, testData, settings, motionTime,
-                mapTiles)
+                mapTiles, onViewport)
             if (state.radar.openSite?.let { it != 0L } == true) {
                 SitePanel(state.radar, Modifier.weight(if (isLandscape) 0.3f else 1f)
                     .fillMaxSize().padding(AtmDimensions.SpaceMd)) {
