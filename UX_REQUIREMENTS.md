@@ -7,7 +7,7 @@
 | UX-01 | 0.0.7 | [Кандидат](RADAR_CORE_REQUIREMENTS.md) |
 | UX-02 | 0.0.7 | [Кандидат](MAPS_GPS_REQUIREMENTS.md) |
 | UX-03 | 0.0.7 | [Кандидат](LIVE_DATA_REQUIREMENTS.md) |
-| UX-04–06 | 0.0.7 | [Кандидат с ограниченным каталогом и без записи LIVE](EVENTS_REQUIREMENTS.md) |
+| UX-04–06 | 0.0.7 | [Кандидат с 2793 кодами, ограниченными названиями и без записи LIVE](EVENTS_REQUIREMENTS.md) |
 | UX-07–11 | 0.0.8 | [План System Integration](ROADMAP.md) |
 | UX-12–16 | 0.0.8.1 | [План Instrument Animation](ROADMAP.md) |
 
