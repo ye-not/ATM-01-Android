@@ -279,7 +279,7 @@ private fun eventHeight(baro: Double?, geo: Double?, unit: AltitudeUnit): String
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(if (edit == null) "ADD $tab" else "EDIT $tab", color = AtmColors.Primary)
             if (special) {
-                Text("Factory · Ил-76 · exact names only")
+                Text("Factory · 10 families · Mictronics · ODC-By 1.0")
                 if (codes.any { code -> code.isNotBlank() && types.none { code in it.codes } })
                     Text("Unknown type · verify designator before saving",color = AtmColors.Caution)
                 OutlinedButton(onClick = { group = Rule.groups[(Rule.groups.indexOf(group)+1)%Rule.groups.size] }) {
@@ -312,8 +312,8 @@ private fun eventHeight(baro: Double?, geo: Double?, unit: AltitudeUnit): String
                         TextButton(onClick = { byGroup = !byGroup }) { Text(if (byGroup) "CATEGORY" else "MAKER") }
                     }
                 }
-                items(types.filter { it.matches(query) && (!activeOnly || it.codes.any(enabled::contains)) }
-                    .sortedBy { if (byGroup) it.group else it.maker }, key = { it.id }) { family ->
+                items(remember(query,activeOnly,enabled,byGroup) { types.filter { it.matches(query) && (!activeOnly || it.codes.any(enabled::contains)) }
+                    .sortedBy { if (byGroup) it.group else it.maker.ifEmpty { "~" } } }, key = { it.id }) { family ->
                     val all = family.codes.all(enabled::contains)
                     TextButton(onClick = { save(options.select(family,family.codes,!all)) }) {
                         Text((if (all) "✓ " else "+ ") + family.maker + " " + family.model + " · " + family.group)

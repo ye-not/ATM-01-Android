@@ -26,7 +26,19 @@ enum class AircraftSymbol {
             return when (type?.trim()?.uppercase()) {
                 "B737","B738","A320" -> MEDIUM
                 "B747","B777","A380","IL-76","ИЛ-76" -> HEAVY
-                else -> kind
+                else -> {
+                    val design = com.yenot.atm01.core.domain.events.designs[type?.trim()?.uppercase()] ?: return kind
+                    when (design.first()) {
+                        'H' -> HELICOPTER
+                        'L','S','A' -> when (design.last()) {
+                            'H' -> HEAVY
+                            'M' -> MEDIUM
+                            'L' -> LIGHT
+                            else -> AIRPLANE
+                        }
+                        else -> kind
+                    }
+                }
             }
         }
 

@@ -28,7 +28,7 @@ data class Rule(val field: MatchField, val values: Set<String>, val name: String
     }?.trim()?.uppercase() in values
 
     companion object {
-        val groups = listOf("Heavy transport","Special cargo","Rare passenger","Historic","Experimental","Government","Military","Passenger")
+        val groups = listOf("Heavy transport","Special cargo","Rare passenger","Historic","Experimental","Government","Military","Passenger","Other")
     }
 }
 
@@ -47,8 +47,7 @@ data class EventOptions(
         DataSourceType.REPLAY -> replaySound
     }
     companion object {
-        // No validated designator list shipped. Only the exact family name is known.
-        val factory = listOf(Rule(MatchField.TYPE,setOf("ИЛ-76","IL-76"),"Ил-76",Rule.groups.first()))
+        val factory = specialFamilies.map { Rule(MatchField.TYPE,it.codes,it.model,it.group) }
     }
 }
 

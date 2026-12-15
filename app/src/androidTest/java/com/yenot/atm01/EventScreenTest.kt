@@ -165,7 +165,7 @@ class EventScreenTest {
             if (desk.options.value != before) runBlocking { check(desk.save(before)) }
         }
         click("SPECIAL")
-        ui.onNodeWithText("Factory · Ил-76 · exact names only").assertExists()
+        ui.onNodeWithText("Factory · 10 families · Mictronics · ODC-By 1.0").assertExists()
         capture("special")
         click("CLOSE")
         click("CLOSE AIRCRAFT")
