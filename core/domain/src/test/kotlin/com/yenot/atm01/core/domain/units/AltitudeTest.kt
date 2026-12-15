@@ -16,14 +16,14 @@ class AltitudeTest {
         { it == point },TransitionKind.FIXED,3000.0,50.0,"TEST") { _,_ -> 2500.0 }
 
     @Test fun autoWithoutLocalProfileUsesDisplayThreshold() {
-        assertEquals("BARO 17999 FT", height(17999 * 0.3048, null, AltitudeUnit.AUTO)?.display())
-        assertEquals("FL180", height(18000 * 0.3048, null, AltitudeUnit.AUTO)?.display())
+        assertEquals("BARO 4999 FT", height(4999 * 0.3048, null, AltitudeUnit.AUTO)?.display())
+        assertEquals("FL050", height(5000 * 0.3048, null, AltitudeUnit.AUTO)?.display())
         assertEquals("GEO 37000 FT", height(null, 37000 * 0.3048, AltitudeUnit.AUTO)?.display())
     }
 
     @Test fun autoRequiresQualifiedSyntheticEvidence() {
         val unit = AltitudeUnit.AUTO
-        assertEquals("BARO 10000 FT",height(3048.0,null,unit)?.display())
+        assertEquals("FL100",height(3048.0,null,unit)?.display())
         assertNull(height(null,null,unit))
         assertEquals("GEO 1000 FT",height(null,304.8,AltitudeUnit.FL)?.display())
         assertEquals("FL100",height(3048.0,null,AltitudeUnit.FL)?.display())

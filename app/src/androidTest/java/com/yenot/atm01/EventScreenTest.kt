@@ -55,7 +55,9 @@ class EventScreenTest {
         ui.runOnIdle { vm.controlSource(SourceAction.StartReplay(com.yenot.atm01.ui.sources.BuiltInRecording.SYNTHETIC_DEMO)) }
         try {
             ui.waitUntil(15000) { vm.state.value.radar.airspace.targets.size == 3 && desk.current.value != null }
-            val key = vm.state.value.radar.airspace.targets.keys.first()
+            val key = vm.state.value.radar.airspace.targets.entries.single {
+                it.value.latestObservation.flight?.callsign == "TEST1"
+            }.key
             val session = requireNotNull(desk.current.value).session
             val track = key.kind.name + ":" + key.value
             ui.waitUntil(15000) { runBlocking { desk.points(session,track,Long.MAX_VALUE,60000L).size >= 2 } }
@@ -64,7 +66,7 @@ class EventScreenTest {
                 com.yenot.atm01.core.domain.control.InputOrigin.TOUCHSCREEN,java.time.Instant.now())) }
             val original = vm.state.value.radar.navigation
             click("HISTORY")
-            ui.waitUntil(5000) { ui.onAllNodesWithText("BARO ",substring = true).fetchSemanticsNodes().isNotEmpty() }
+            ui.waitUntil(5000) { ui.onAllNodesWithText("FL052",substring = true).fetchSemanticsNodes().isNotEmpty() }
             click("1 MIN")
             click("PLOT")
             click("RETURN")

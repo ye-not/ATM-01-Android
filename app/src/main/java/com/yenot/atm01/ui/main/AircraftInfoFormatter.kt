@@ -6,6 +6,8 @@ import com.yenot.atm01.core.domain.settings.InstrumentSettings
 import com.yenot.atm01.core.domain.settings.SpeedUnit
 import com.yenot.atm01.core.domain.settings.VerticalSpeedUnit
 import com.yenot.atm01.core.model.Aircraft
+import java.math.BigDecimal
+import java.math.MathContext
 import java.math.RoundingMode
 import java.text.NumberFormat
 import java.time.Duration
@@ -33,6 +35,14 @@ internal data class AircraftInfoValues(
     val destination: String,
     val positionAge: String
 )
+
+// Drop binary conversion noise, retaining fractional flight levels and the source feet.
+private fun detailedLevel(level: Double): String {
+    val fl = BigDecimal.valueOf(level).round(MathContext(14)).stripTrailingZeros()
+    val decimal = fl.toPlainString()
+    val padding = (3 - decimal.substringBefore('.').length).coerceAtLeast(0)
+    return "FL${"0".repeat(padding)}$decimal / ${fl.movePointRight(2).toPlainString()} FT"
+}
 
 internal fun formatAircraftInfo(
     trackedCount: Int?,
@@ -62,7 +72,7 @@ internal fun formatAircraftInfo(
         registration = displayText(aircraft?.identity?.registration),
         aircraftType = displayText(aircraft?.identity?.aircraftType),
         icao24 = displayText(aircraft?.identity?.icao24?.uppercase(Locale.ROOT)),
-        barometricAltitude = height?.takeUnless { it.basis == "GEO" }?.text {
+        barometricAltitude = if (height?.unit == "FL") detailedLevel(height.value) else height?.takeUnless { it.basis == "GEO" }?.text {
             number.format(if (kotlin.math.abs(it) < 0.5) 0.0 else it)
         } ?: UNKNOWN,
         groundSpeed = number.withUnit(

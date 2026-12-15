@@ -46,7 +46,20 @@ class AircraftTagsTest {
         assertEquals("1000 FT", formatTag(aircraft, auto, false)[1])
         val geo = high.copy(position = AircraftPosition(0.0, 0.0, geometricAltitudeMeters = 37000 * 0.3048))
         assertEquals("GEO 37000 FT", formatTag(geo, auto, false)[1])
-        assertEquals("FL370", formatAircraftInfo(1, high, Instant.EPOCH, java.util.Locale.US).barometricAltitude)
+        assertEquals("FL370 / 37000 FT", formatAircraftInfo(1, high, Instant.EPOCH, java.util.Locale.US).barometricAltitude)
+    }
+
+    @Test fun autoRoundsOnlyTheCompactLevel() {
+        val auto = aviation.copy(altitude = AltitudeUnit.AUTO)
+        for ((feet, tag) in listOf(3500 to "3500 FT", 4975 to "4975 FT", 5000 to "FL050",
+            7150 to "FL072", 28700 to "FL287", 37000 to "FL370")) {
+            val ac = aircraft.copy(position = AircraftPosition(0.0, 0.0, feet * 0.3048))
+            assertEquals(tag, formatTag(ac, auto, false)[1])
+            if (feet >= 5000) {
+                val level = if (feet == 7150) "FL071.5" else tag
+                assertEquals("$level / $feet FT", formatAircraftInfo(1, ac, Instant.EPOCH, java.util.Locale.US).barometricAltitude)
+            }
+        }
     }
 
     @Test fun alertDisplayPreservesPhysicalRadius() {

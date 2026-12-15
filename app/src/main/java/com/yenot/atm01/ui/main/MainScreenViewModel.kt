@@ -563,6 +563,7 @@ class MainScreenViewModel internal constructor(
 
             is ClearFilter -> updateRadarPreferences {
                 copy(filters = when (command) {
+                    ClearFilter.AIRBORNE -> filters.copy(showAirborne = true)
                     ClearFilter.GROUND -> filters.copy(showGround = true)
                     ClearFilter.MINIMUM -> filters.copy(minimumAltitudeMeters = null)
                     ClearFilter.MAXIMUM -> filters.copy(maximumAltitudeMeters = null)

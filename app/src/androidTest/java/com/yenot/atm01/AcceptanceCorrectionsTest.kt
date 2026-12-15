@@ -26,7 +26,7 @@ class AcceptanceCorrectionsTest {
 
     @Test fun clearButtonsFromSameFrameDoNotRestoreEachOther() {
         val model = MainScreenViewModel()
-        val filters = RadarFilters(false, 10.0, 100.0)
+        val filters = RadarFilters(false, 10.0, 100.0, showAirborne = false)
         val requests = mutableListOf<CommandRequest>()
         ui.setContent {
             Row {
@@ -36,7 +36,7 @@ class AcceptanceCorrectionsTest {
                 }
             }
         }
-        listOf("Clear minimum altitude", "Show ground targets", "Clear maximum altitude").forEach {
+        listOf("Show airborne targets", "Clear minimum altitude", "Show ground targets", "Clear maximum altitude").forEach {
             ui.onNodeWithContentDescription(it).performClick()
         }
         runBlocking {

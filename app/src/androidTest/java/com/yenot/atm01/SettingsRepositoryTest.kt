@@ -168,7 +168,11 @@ class SettingsRepositoryTest {
                 val decoded = repository.settings.first()
                 assertEquals(InstrumentSettings(keepScreenOn = false,
                     radar = RadarPreferences(filters = RadarFilters(showGround = false))), decoded)
-                repository.update { it.copy(radar = it.radar.copy(filters = RadarFilters(false, -30.48, null))) }
+                store.edit { it[booleanPreferencesKey("radar_show_ground")] = true }
+                assertEquals(RadarFilters(), repository.settings.first().radar.filters)
+                val groundOnly = RadarFilters(true, -30.48, null, showAirborne = false)
+                repository.update { it.copy(radar = it.radar.copy(filters = groundOnly)) }
+                assertEquals(groundOnly, DataStoreSettingsRepository(store).settings.first().radar.filters)
                 assertEquals(-30.48, store.data.first()[min])
                 assertEquals(null, store.data.first()[max])
                 repository.resetToDefaults()

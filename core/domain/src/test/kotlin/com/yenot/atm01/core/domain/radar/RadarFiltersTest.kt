@@ -20,6 +20,16 @@ class RadarFiltersTest {
     private val now = Instant.EPOCH
     private val center = GeoPoint(0.0, 0.0)
 
+    @Test fun categoriesAreIndependentAndEmergenciesBypassAllRestrictions() {
+        val targets = mapOf(key("ground") to track(null, true), key("air") to track(null, false),
+            key("unknown") to track(null), key("alarm") to track(100.0, false))
+        fun hidden(filters: RadarFilters) = filters.hiddenTracks(targets, null, setOf(key("alarm")))
+        assertEquals(setOf(key("ground")), hidden(RadarFilters(showGround = false)))
+        assertEquals(setOf(key("air"), key("unknown")), hidden(RadarFilters(showAirborne = false)))
+        assertEquals(targets.keys - key("alarm"), hidden(RadarFilters(false, 500.0, null, false)))
+        assertTrue(hidden(RadarFilters()).isEmpty())
+    }
+
     @Test
     fun limitsAreIndependentInclusiveAndKeepUnknownAltitude() {
         val targets = mapOf(

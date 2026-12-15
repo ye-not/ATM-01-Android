@@ -9,7 +9,13 @@ import com.yenot.atm01.core.domain.control.ControlCommand.Radar.ClearFilter
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -41,6 +47,9 @@ internal fun RadarFilterControl(
     fun clear(filter: ClearFilter) {
         sendInput?.invoke(RadarInputMapper.FILTERS, InputAction.ClearFilter(filter))
     }
+    if (!filters.showAirborne) RadarZoomButton("AIRBORNE HIDDEN ×", "Show airborne targets", sendInput != null) {
+        clear(ClearFilter.AIRBORNE)
+    }
     if (!filters.showGround) RadarZoomButton("GND HIDDEN ×","Show ground targets",sendInput != null) {
         clear(ClearFilter.GROUND)
     }
@@ -63,6 +72,23 @@ internal fun RadarFilterControl(
 }
 
 @Composable
+private fun CategoryButton(name: String, on: Boolean, modifier: Modifier, change: (Boolean) -> Unit) {
+    val shape = RoundedCornerShape(5.dp)
+    Box(
+        modifier.heightIn(min = AtmDimensions.MinimumTouchTarget)
+            .clip(shape)
+            .background(if (on) AtmColors.Primary else AtmColors.Panel)
+            .border(1.dp, if (on) AtmColors.Primary else AtmColors.TextSecondary, shape)
+            .toggleable(on, role = Role.Switch, onValueChange = change),
+        contentAlignment = Alignment.Center
+    ) {
+        Text("$name  ${if (on) "ON" else "OFF"}",
+            color = if (on) AtmColors.RadarBackground else AtmColors.TextPrimary,
+            style = AtmTypography.InstrumentLabel)
+    }
+}
+
+@Composable
 private fun RadarFilterDialog(
     filters: RadarFilters,
     unit: AltitudeUnit,
@@ -71,12 +97,13 @@ private fun RadarFilterDialog(
 ) {
     val initialMin = filters.minimumAltitudeMeters?.let { altitudeText(it, unit) }.orEmpty()
     val initialMax = filters.maximumAltitudeMeters?.let { altitudeText(it, unit) }.orEmpty()
+    var showAirborne by rememberSaveable { mutableStateOf(filters.showAirborne) }
     var showGround by rememberSaveable { mutableStateOf(filters.showGround) }
     var minimum by rememberSaveable(unit) { mutableStateOf(initialMin) }
     var maximum by rememberSaveable(unit) { mutableStateOf(initialMax) }
     val minMeters = readAltitude(minimum, filters.minimumAltitudeMeters, unit)
     val maxMeters = readAltitude(maximum, filters.maximumAltitudeMeters, unit)
-    val draft = RadarFilters(showGround, minMeters, maxMeters)
+    val draft = RadarFilters(showGround, minMeters, maxMeters, showAirborne)
     val invalidMin = minimum.isNotBlank() && minMeters == null
     val invalidMax = maximum.isNotBlank() && maxMeters == null
 
@@ -89,10 +116,9 @@ private fun RadarFilterDialog(
                 Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(AtmDimensions.SpaceXs)
             ) {
-                Row(Modifier.toggleable(showGround, role = Role.Checkbox) { showGround = it },
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = showGround, onCheckedChange = null)
-                    Text("Show ground targets")
+                Row(horizontalArrangement = Arrangement.spacedBy(AtmDimensions.SpaceSm)) {
+                    CategoryButton("AIRBORNE", showAirborne, Modifier.weight(1f)) { showAirborne = it }
+                    CategoryButton("GROUND", showGround, Modifier.weight(1f)) { showGround = it }
                 }
                 OutlinedTextField(
                     value = minimum,
@@ -151,6 +177,7 @@ internal fun altitudeText(meters: Double, unit: AltitudeUnit): String {
 
 internal fun filterStatus(filters: RadarFilters, unit: AltitudeUnit): String = buildString {
     append("FILTER ACTIVE")
+    if (!filters.showAirborne) append(" · AIRBORNE HIDDEN")
     if (!filters.showGround) append(" · GROUND HIDDEN")
     filters.minimumAltitudeMeters?.let { append(" · MIN ${altitudeText(it, unit)} ${unit.name}") }
     filters.maximumAltitudeMeters?.let { append(" · MAX ${altitudeText(it, unit)} ${unit.name}") }

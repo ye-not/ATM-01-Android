@@ -86,6 +86,7 @@ internal class DataStoreSettingsRepository(
             preferences[Keys.tagMode] = radar.dataTagMode.name
             preferences[Keys.vectorMode] = radar.vectorMode.name
             preferences[Keys.trailMode] = radar.trailMode.name
+            preferences[Keys.showAirborne] = radar.filters.showAirborne
             preferences[Keys.showGround] = radar.filters.showGround
             val minimum = radar.filters.minimumAltitudeMeters
             val maximum = radar.filters.maximumAltitudeMeters
@@ -115,9 +116,10 @@ private fun Preferences.toSettings(): InstrumentSettings {
     val retention = this[Keys.retention]?.let { runCatching { Duration.parse(it) }.getOrNull() }
     val distanceUnit = enumOrDefault(Keys.distance, defaults.distanceUnit)
     val showGround = this[Keys.showGround] ?: defaults.radar.filters.showGround
+    val showAirborne = this[Keys.showAirborne] ?: defaults.radar.filters.showAirborne
     val filters = RadarFilters(showGround,
         this[Keys.minimumAltitude]?.takeIf { it.isFinite() },
-        this[Keys.maximumAltitude]?.takeIf { it.isFinite() })
+        this[Keys.maximumAltitude]?.takeIf { it.isFinite() }, showAirborne)
     return InstrumentSettings(
         observationCenter = center,
         navAirports = this[Keys.navAirports] ?: defaults.navAirports,
@@ -138,7 +140,7 @@ private fun Preferences.toSettings(): InstrumentSettings {
             dataTagMode = enumOrDefault(Keys.tagMode, defaults.radar.dataTagMode),
             vectorMode = enumOrDefault(Keys.vectorMode, defaults.radar.vectorMode),
             trailMode = enumOrDefault(Keys.trailMode, defaults.radar.trailMode),
-            filters = filters.takeIf { it.isValid } ?: RadarFilters(showGround),
+            filters = filters.takeIf { it.isValid } ?: RadarFilters(showGround, showAirborne = showAirborne),
             alertRadius = enumOrDefault(Keys.alertRadius, defaults.radar.alertRadius)
         )
     )
@@ -167,6 +169,7 @@ private object Keys {
     val tagMode = stringPreferencesKey("radar_tag_mode")
     val vectorMode = stringPreferencesKey("radar_vector_mode")
     val trailMode = stringPreferencesKey("radar_trail_mode")
+    val showAirborne = booleanPreferencesKey("radar_show_airborne")
     val showGround = booleanPreferencesKey("radar_show_ground")
     val minimumAltitude = doublePreferencesKey("radar_min_altitude_meters")
     val maximumAltitude = doublePreferencesKey("radar_max_altitude_meters")

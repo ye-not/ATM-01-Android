@@ -56,7 +56,7 @@ sealed interface ControlCommand {
         data class SelectEventTrack(val session: String, val key: TrackKey) : Radar
         data class SelectTrack(val key: TrackKey) : Radar
 
-        enum class ClearFilter : Radar { GROUND, MINIMUM, MAXIMUM }
+        enum class ClearFilter : Radar { AIRBORNE, GROUND, MINIMUM, MAXIMUM }
         data class SetFilters(val filters: RadarFilters) : Radar
 
         data object CycleAlertRadius : Radar

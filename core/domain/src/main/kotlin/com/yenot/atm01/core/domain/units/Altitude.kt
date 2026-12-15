@@ -32,7 +32,7 @@ data class TransitionProfile(val source: String, val version: String, val validF
 
 data class Height(val basis: String, val value: Double, val unit: String) {
     fun text(format: (Double) -> String = { it.roundToLong().toString() }) =
-        if (unit == "FL") "FL" + value.roundToLong().toString().padStart(3,'0') else "${format(value)} $unit"
+        if (unit == "FL") "FL" + Math.nextUp(value).roundToLong().toString().padStart(3,'0') else "${format(value)} $unit"
     fun display() = if (unit == "FL") text() else "$basis ${text()}"
 }
 
@@ -49,7 +49,7 @@ fun height(baro: Double?, geo: Double?, unit: AltitudeUnit, point: GeoPoint? = n
     val fl = Height("STD",feet / 100,"FL")
     if (unit == AltitudeUnit.FL) return fl
     // Display heuristic only. This is neither a local transition rule nor a clearance.
-    if (profile == null && unit == AltitudeUnit.AUTO && meters >= 18000 * 0.3048) return fl
+    if (profile == null && unit == AltitudeUnit.AUTO && meters >= 5000 * 0.3048) return fl
     if (profile == null || point == null || time == null || !profile.covers(point) ||
         profile.version.isBlank() || profile.source.isBlank() || time < profile.validFrom ||
         time >= profile.expires || !profile.taFeet.isFinite()) return fallback
