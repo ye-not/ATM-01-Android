@@ -79,7 +79,8 @@ open class MainActivity : ComponentActivity() {
             book = com.yenot.atm01.data.PlaceBook.at(noBackupFilesDir.resolve("places.preferences_pb")),
             locator = com.yenot.atm01.data.DeviceLocation(applicationContext),
             liveEntry = com.yenot.atm01.data.live.liveEntry(),
-            providers = com.yenot.atm01.data.live.LiveProviders(applicationContext.noBackupFilesDir),
+            providers = com.yenot.atm01.data.live.LiveProviders(applicationContext.noBackupFilesDir,
+                clock = com.yenot.atm01.data.live.RetryClock.android(applicationContext)),
             readRecording = { entry ->
                 withContext(Dispatchers.IO) {
                     recordings.open(entry.asset).bufferedReader(Charsets.UTF_8).use(ReplayRecording::read)
@@ -169,6 +170,7 @@ open class MainActivity : ComponentActivity() {
                             modifier = contentModifier,
                             sourceControls = sourceControls.takeIf { viewModel.sourceControlsAvailable },
                             onSourceAction = viewModel::controlSource,
+                            onRetryConfirmed = viewModel::confirmRetry,
                             radar = state.radar, readTiles = { mapTiles?.status }
                         )
                     } else if (settings != null) {

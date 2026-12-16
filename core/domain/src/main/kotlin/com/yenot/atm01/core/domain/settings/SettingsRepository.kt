@@ -8,7 +8,9 @@ data class SettingsSnapshot(
     val settings: InstrumentSettings,
     val available: Boolean,
     val retentionValid: Boolean = available
-)
+) {
+    val confirmedRetention get() = settings.historyRetention.takeIf { available && retentionValid }
+}
 
 interface SettingsRepository {
     val snapshots: Flow<SettingsSnapshot>
@@ -17,6 +19,9 @@ interface SettingsRepository {
 
     /** Applies a change to the latest stored configuration in one transaction. */
     suspend fun update(transform: (InstrumentSettings) -> InstrumentSettings)
+
+    /** Only an explicit retention edit may replace an invalid stored policy with the UI fallback. */
+    suspend fun updateWithRetention(transform: (InstrumentSettings) -> InstrumentSettings) = update(transform)
 
     suspend fun resetToDefaults()
 }

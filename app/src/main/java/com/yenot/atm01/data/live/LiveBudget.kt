@@ -13,6 +13,23 @@ internal class LiveBudget(private val days: Int = 32, private val limit: Int = L
         private set
     var last = 0L
         private set
+    var retry: RetryWindow? = null
+        private set
+
+    fun protect(window: RetryWindow, clock: RetryClock) {
+        next = maxOf(next, window.utc)
+        val current = retry
+        if (current == null || current.remaining(clock) < window.remaining(clock)) retry = window
+    }
+
+    /** Re-anchor once when elapsed times cannot be compared. Commit before admitting. */
+    fun reanchor(clock: RetryClock): Boolean {
+        val window = retry ?: return false
+        if (window.boot == clock.boot && clock.elapsed() >= window.start) return false
+        retry = window.copy(boot = clock.boot, start = clock.elapsed())
+        return true
+    }
+
     val used get() = counts.values.sum()
 
     fun refresh(now: Long) {
@@ -25,6 +42,7 @@ internal class LiveBudget(private val days: Int = 32, private val limit: Int = L
         if (used >= limit) return ((counts.firstKey() + days) * DAY - now).coerceAtLeast(1)
         val due = maxOf(next, last + intervalMs)
         if (due > now) return due - now
+        retry = null
         last = now
         next = now + intervalMs
         val day = now / DAY
@@ -35,16 +53,19 @@ internal class LiveBudget(private val days: Int = 32, private val limit: Int = L
     fun defer(until: Long) { next = maxOf(next, until) }
 
     fun write(out: DataOutputStream) {
-        out.writeInt(1)
+        out.writeInt(2)
         out.writeLong(last)
         out.writeLong(next)
         out.writeInt(counts.size)
         counts.forEach { (day, count) -> out.writeLong(day); out.writeInt(count) }
+        out.writeBoolean(retry != null)
+        retry?.write(out)
     }
 
     companion object {
         fun read(input: DataInputStream, days: Int = 32, limit: Int = LOCAL_LIMIT) = LiveBudget(days, limit).apply {
-            check(input.readInt() == 1)
+            val version = input.readInt()
+            check(version in 1..2)
             last = input.readLong()
             next = input.readLong()
             check(last >= 0 && next >= last)
@@ -55,7 +76,48 @@ internal class LiveBudget(private val days: Int = 32, private val limit: Int = L
                 val count = input.readInt()
                 check(day >= 0 && count in 1..limit && counts.put(day, count) == null)
             }
+            if (version == 2 && input.readBoolean()) retry = RetryWindow.read(input)
+            if (version == 1 && last > 0 && next > last) retry = RetryWindow(next, next - last, 0, Long.MIN_VALUE)
             check(used <= limit && input.read() == -1)
         }
+    }
+}
+
+internal class RetryClock(
+    val boot: Long = processId,
+    val elapsed: () -> Long = android.os.SystemClock::elapsedRealtime
+) {
+    companion object {
+        // If Android cannot identify the boot, only trust this process.
+        private val processId = java.util.UUID.randomUUID().leastSignificantBits
+        fun android(context: android.content.Context): RetryClock {
+            val boot = runCatching {
+                android.provider.Settings.Global.getInt(context.contentResolver, "boot_count").toLong()
+            }.getOrNull()
+            return RetryClock(boot ?: processId)
+        }
+    }
+
+    fun window(now: Long, until: Long) = RetryWindow(until, (until - now).coerceAtLeast(0), elapsed(), boot)
+}
+
+internal data class RetryWindow(val utc: Long, val duration: Long, val start: Long, val boot: Long) {
+    init { require(utc > 0 && duration >= 0 && start >= 0) }
+
+    fun remaining(clock: RetryClock): Long {
+        val tick = clock.elapsed()
+        if (boot != clock.boot || tick < start) return duration
+        return (duration - (tick - start)).coerceAtLeast(0)
+    }
+
+    fun write(out: DataOutputStream) {
+        out.writeLong(utc)
+        out.writeLong(duration)
+        out.writeLong(start)
+        out.writeLong(boot)
+    }
+
+    companion object {
+        fun read(input: DataInputStream) = RetryWindow(input.readLong(), input.readLong(), input.readLong(), input.readLong())
     }
 }

@@ -20,6 +20,7 @@ internal data class SettingsDraft(
     val rulesDraft: com.yenot.atm01.core.domain.events.EventOptions? = null,
     val latitude: String = values.observationCenter?.latitudeDegrees?.editCoordinate().orEmpty(),
     val longitude: String = values.observationCenter?.longitudeDegrees?.editCoordinate().orEmpty(),
+    val retentionEdited: Boolean = false,
     val historyDays: String = values.historyRetention.toDays().toString(),
     val minimumAltitude: String = values.radar.filters.minimumAltitudeMeters?.let { altitudeText(it, values.altitudeUnit) }.orEmpty(),
     val maximumAltitude: String = values.radar.filters.maximumAltitudeMeters?.let { altitudeText(it, values.altitudeUnit) }.orEmpty()

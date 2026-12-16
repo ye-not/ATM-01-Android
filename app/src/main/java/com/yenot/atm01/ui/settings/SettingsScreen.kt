@@ -279,11 +279,11 @@ private fun DataStorage(draft: SettingsDraft, enabled: Boolean, onEdit: ((Settin
     Section("DATA STORAGE") {
         Row {
             for (days in listOf("1","3","7","14","30")) TextButton(enabled = enabled,
-                onClick = { onEdit { it.copy(historyDays = days) } }) { Text("$days d") }
+                onClick = { onEdit { it.copy(retentionEdited = true, historyDays = days) } }) { Text("$days d") }
         }
         OutlinedTextField(
             value = draft.historyDays,
-            onValueChange = { value -> onEdit { it.copy(historyDays = value) } },
+            onValueChange = { value -> onEdit { it.copy(retentionEdited = true, historyDays = value) } },
             label = { Text("History retention (days)") },
             supportingText = draft.historyError?.let { message -> { Text(message) } },
             isError = draft.historyError != null,

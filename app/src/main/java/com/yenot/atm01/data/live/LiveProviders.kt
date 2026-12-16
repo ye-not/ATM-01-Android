@@ -25,10 +25,12 @@ internal data class ProviderSetting(
     val limit: Int = LOCAL_LIMIT,
     val keyRequired: Boolean = true
 ) {
+    val needsRetryConfirmation get() = fault == UNKNOWN_RETRY
     val pause get() = fault ?: if (used >= limit) "LOCAL LIMIT REACHED" else null
     val reason: String? get() = when {
         channels.any { it.reason == null } -> null
         channels.any { it.enabled && it.used >= it.limit } && !(enabled && hasKey && pause == null) -> "LOCAL LIMIT REACHED"
+        channels.any { it.enabled && it.needsRetryConfirmation } && !(enabled && hasKey && pause == null) -> UNKNOWN_RETRY
         channels.isNotEmpty() && !enabled && fault == null -> "ENABLE A DATA SOURCE"
         !available -> "TERMS NOT APPROVED"
         pause != null -> pause
@@ -46,6 +48,7 @@ internal class LiveProviders(
     private val http: AircraftHttp = AircraftHttps(),
     private val config: ProviderConfig = standbyProviders.single { it.provider is Provider.FlyItaly },
     private val writer: AtomicWriter = AtomicWriter.system,
+    private val clock: RetryClock = RetryClock(),
     private val now: () -> Long = System::currentTimeMillis
 ) : PollAdmission {
     private val vault = ProviderVault(directory, config.provider.id, writer)
@@ -56,8 +59,8 @@ internal class LiveProviders(
     private val preferences = AtomicFile(File(directory, "public-live"))
     private val publicSources = standbyProviders.filterNot { it.provider is Provider.FlyItaly }.map { spec ->
         val fi = spec.provider == Provider.AdsbFi
-        PublicAdmission(spec, AtomicFile(File(directory, spec.provider.id + ".attempts")),
-            if (fi) 86400 else 500, now, writer) { count, error ->
+        ProviderAdmission(spec, AtomicFile(File(directory, spec.provider.id + ".attempts")),
+            if (fi) 86400 else 500, now, writer, clock = clock) { count, error ->
             mutable.update { root -> root.copy(channels = root.channels.map {
                 if (it.name == spec.provider.name) it.copy(used = count, fault = error) else it
             }) }
@@ -85,37 +88,17 @@ internal class LiveProviders(
         publicSources.forEach { it.refresh() }
     }
 
-    // A failed post-response write must not lose the server deadline on restart.
-    private val hold = AtomicFile(File(directory, config.provider.id + ".hold"))
-
-    private fun budget(): LiveBudget {
-        val counts = if (ledger.hasStoredData()) {
-            DataInputStream(ledger.openRead().buffered()).use { LiveBudget.read(it) }
-        } else LiveBudget()
-        if (hold.hasStoredData()) {
-            DataInputStream(hold.openRead()).use {
-                val deadline = it.readLong()
-                check(deadline > 0 && it.read() == -1)
-                counts.defer(deadline)
-            }
-        }
-        return counts
-    }
-
-    private fun persist(counts: LiveBudget) {
-        ledger.replace(counts::write, writer)
-        if (hold.hasStoredData()) {
-            hold.delete()
-            check(!hold.hasStoredData())
+    // Retain FlyItaly's existing ledger, backup path and 32-day quota.
+    private val fly = ProviderAdmission(config, ledger, LOCAL_LIMIT, now, writer, clock = clock,
+        hold = AtomicFile(File(directory, config.provider.id + ".hold"))) { count, error ->
+        mutable.update { root ->
+            if (root.fault != null && root.fault !in listOf(STORAGE_ERROR, UNKNOWN_RETRY)) root
+            else root.copy(used = if (error == null) count else root.used, fault = error)
         }
     }
 
     private fun unavailable() {
         mutable.update { it.copy(enabled = false, hasKey = false, fault = "KEY UNAVAILABLE · DELETE OR REPLACE", auth = "UNAVAILABLE") }
-    }
-
-    private fun blocked() {
-        mutable.update { it.copy(fault = "QUOTA STORAGE UNAVAILABLE") }
     }
 
     suspend fun load() = withContext(Dispatchers.IO) { restore() }
@@ -130,23 +113,28 @@ internal class LiveProviders(
             unavailable()
             return
         }
-        try {
-            val counts = budget()
-            if (hold.hasStoredData()) persist(counts)
+        fly.interval = saved.seconds * 1000L
+        mutable.update { it.copy(enabled = saved.enabled, seconds = saved.seconds,
+            hasKey = saved.replacement != null, fault = "LOADING", auth = "NOT CHECKED") }
+        val error = try {
+            val counts = fly.read()
             counts.refresh(now())
-            mutable.update { it.copy(enabled = saved.enabled,seconds = saved.seconds,
-                hasKey = saved.replacement != null,used = counts.used,fault = null,auth = "NOT CHECKED") }
-        } catch (_: Exception) { blocked() }
+            mutable.update { it.copy(used = counts.used, fault = null) }
+            return
+        } catch (_: UnknownRetry) { UNKNOWN_RETRY }
+        catch (_: Exception) { STORAGE_ERROR }
+        mutable.update { it.copy(fault = error) }
     }
 
     @Synchronized
     private fun refresh() {
         publicSources.forEach { it.refresh() }
-        try {
-            val counts = budget()
-            counts.refresh(now())
-            mutable.update { it.copy(used = counts.used) }
-        } catch (_: Exception) { blocked() }
+        fly.refresh()
+    }
+
+    suspend fun confirmRetry(name: String, seconds: Int) = withContext(Dispatchers.IO) {
+        (publicSources + fly).singleOrNull { it.spec.provider.name == name }?.confirmRetry(seconds)
+        Unit
     }
 
     suspend fun refreshLimit() = withContext(Dispatchers.IO) { refresh() }
@@ -175,50 +163,22 @@ internal class LiveProviders(
     private fun admit(): Long {
         val setting = state.value
         if (!setting.enabled || setting.fault != null) return 60_000
-        return try {
-            val counts = budget()
-            val wait = counts.reserve(now(), setting.seconds * 1000L)
-            if (wait == 0L) persist(counts)
-            mutable.update { it.copy(used = counts.used) }
-            wait
-        } catch (_: Exception) {
-            blocked()
-            60_000
-        }
+        return fly.reserveNow()
     }
 
     override suspend fun reserve() = withContext(Dispatchers.IO) { admit() }
-
-    override suspend fun defer(until: Instant) = withContext(NonCancellable + Dispatchers.IO) {
-        synchronized(this@LiveProviders) {
-            var deadline = until.toEpochMilli()
-            try {
-                val counts = budget()
-                counts.defer(deadline)
-                deadline = counts.next
-                persist(counts)
-            } catch (_: Exception) {
-                blocked()
-                try {
-                    // Preserve the longest hold even if a second defer follows this failure.
-                    hold.replace({ it.writeLong(deadline) })
-                } catch (_: Exception) {
-                    vault.invalidate()
-                }
-            }
-        }
-    }
+    override suspend fun defer(until: Instant) = fly.defer(until)
 
     fun session(): LivePolling? {
         val setting = state.value
         if (setting.reason != null) return null
+        val guarded = fly.transport(http)
         val transport = AircraftHttp { url, token ->
-            val reply = http.get(url, token)
+            val reply = guarded.get(url, token)
             when (reply.status) {
                 200 -> mutable.update { it.copy(auth = "ACCEPTED") }
                 401, 403 -> mutable.update { it.copy(auth = "DENIED · HTTP ${reply.status}") }
             }
-            reply.retryAfter?.let { retryDeadline(it, Instant.ofEpochMilli(now())) }?.let { defer(it) }
             reply
         }
         val real = config.operational(setting.seconds, this, transport) {
@@ -241,35 +201,56 @@ internal class LiveProviders(
     }
 }
 
-/** Fixed Unix-day counters. Count before dispatch and preserve holds across region/session changes. */
-internal class PublicAdmission(val spec: ProviderConfig, private val file: AtomicFile, val limit: Int,
+private const val UNKNOWN_RETRY = "RETRY-AFTER UNKNOWN · STOP LIVE AND OPEN DIAGNOSTICS"
+private const val STORAGE_ERROR = "QUOTA STORAGE UNAVAILABLE · RESTORE STORAGE AND RETRY"
+private class UnknownRetry : IOException()
+
+private fun readHold(file: AtomicFile, last: Long): RetryWindow = DataInputStream(file.openRead()).use {
+    val utc = it.readLong()
+    if (utc == -1L && it.available() == 0) throw UnknownRetry()
+    // Legacy backup contained just the UTC deadline.
+    if (it.available() == 0) RetryWindow(utc, (utc - last).coerceAtLeast(0), 0, Long.MIN_VALUE)
+    else RetryWindow(utc, it.readLong(), it.readLong(), it.readLong()).also { _ -> check(it.read() == -1) }
+}
+
+private fun HttpReply.retryUntil(now: Long): Long? {
+    val reference = if (date > 0) date else now
+    val deadline = retryAfter?.let { retryDeadline(it, Instant.ofEpochMilli(reference)) } ?: return null
+    return now + (deadline.toEpochMilli() - reference)
+}
+
+/** Per-provider counters. Count before dispatch and preserve holds across region/session changes. */
+internal class ProviderAdmission(val spec: ProviderConfig, private val file: AtomicFile, val limit: Int,
     private val now: () -> Long, private val writer: AtomicWriter = AtomicWriter.system,
     private val holdWriter: AtomicWriter = AtomicWriter.system,
+    private val clock: RetryClock = RetryClock(),
+    private val hold: AtomicFile = AtomicFile(File(file.baseFile.path + ".hold")),
     private val publish: (Int,String?) -> Unit) : PollAdmission {
     @Volatile var interval = spec.policy.intervalMs
-    private var blockedUntil = 0L
+    private var pending: RetryWindow? = null
     private var dispatched = if (file.hasStoredData()) android.os.SystemClock.elapsedRealtime() else 0L
-    private val hold = AtomicFile(File(file.baseFile.path + ".hold"))
+    private val days = if (spec.provider is Provider.FlyItaly) 32 else 1
     private var inFlight = false
 
     private fun readBase() = if (file.hasStoredData()) DataInputStream(file.openRead()).use {
-        LiveBudget.read(it,1,limit)
-    } else LiveBudget(1,limit)
+        LiveBudget.read(it,days,limit)
+    } else LiveBudget(days,limit)
 
     private fun clearHold() {
         hold.delete()
         check(!hold.hasStoredData())
     }
 
-    private fun read(): LiveBudget {
+    @Synchronized fun read(): LiveBudget {
         val budget = readBase()
-        if (!inFlight && hold.hasStoredData()) {
-            val deadline = DataInputStream(hold.openRead()).use {
-                it.readLong().also { value -> check(value > 0 && it.read() == -1) }
+        if (!inFlight) {
+            val saved = pending ?: if (hold.hasStoredData()) readHold(hold, budget.last) else null
+            if (saved != null) budget.protect(saved, clock)
+            if (budget.reanchor(clock) || saved != null) {
+                file.replace(budget::write, writer)
+                if (hold.hasStoredData()) clearHold()
+                pending = null
             }
-            budget.defer(deadline)
-            file.replace(budget::write, writer)
-            clearHold()
         }
         return budget
     }
@@ -281,23 +262,24 @@ internal class PublicAdmission(val spec: ProviderConfig, private val file: Atomi
             hold.replace({ it.writeLong(-1L) }, holdWriter)
             inFlight = true
         } catch (failure: Exception) {
-            publish(0, "QUOTA STORAGE UNAVAILABLE")
+            publish(0, STORAGE_ERROR)
             throw IOException("Request guard unavailable", failure)
         }
     }
 
-    @Synchronized private fun finish(deadline: Long?) {
+    @Synchronized private fun finish(window: RetryWindow?) {
         try {
-            if (deadline != null) {
-                blockedUntil = maxOf(blockedUntil, deadline)
+            if (window != null) {
+                pending = window
                 val budget = readBase()
-                budget.defer(blockedUntil)
+                budget.protect(window, clock)
                 file.replace(budget::write, writer)
             }
             clearHold()
+            pending = null
         } catch (_: Exception) {
-            if (deadline != null) runCatching { hold.replace({ it.writeLong(blockedUntil) }, holdWriter) }
-            publish(0, "QUOTA STORAGE UNAVAILABLE")
+            if (window != null) runCatching { hold.replace(window::write, holdWriter) }
+            publish(0, STORAGE_ERROR)
         } finally {
             inFlight = false
         }
@@ -308,49 +290,84 @@ internal class PublicAdmission(val spec: ProviderConfig, private val file: Atomi
             val budget = read()
             budget.refresh(now())
             publish(budget.used,null)
-        } catch (_: Exception) { publish(0,"QUOTA STORAGE UNAVAILABLE") }
+        } catch (_: UnknownRetry) { publish(0, UNKNOWN_RETRY) }
+        catch (_: Exception) { publish(0, STORAGE_ERROR) }
+    }
+
+    // Only an orphan marker, never a known window or a running request, is recoverable here.
+    @Synchronized fun confirmRetry(seconds: Int): Boolean {
+        if (seconds <= 0 || inFlight || pending != null || !hold.hasStoredData()) return false
+        return try {
+            val budget = readBase()
+            try {
+                readHold(hold, budget.last)
+                return false
+            } catch (_: UnknownRetry) {
+                budget.reanchor(clock)
+                val at = now()
+                val wait = maxOf(interval, seconds * 1000L)
+                budget.protect(clock.window(at, at + wait), clock)
+                file.replace(budget::write, writer)
+                clearHold()
+                publish(budget.used, null)
+                true
+            }
+        } catch (_: Exception) {
+            publish(0, STORAGE_ERROR)
+            false
+        }
     }
 
     @Synchronized private fun update(deadline: Long?): Long {
         if (inFlight) return 60000L
-        if (deadline != null) blockedUntil = maxOf(blockedUntil,deadline)
         return try {
             val budget = read()
-            budget.defer(blockedUntil)
-            val wait = if (deadline == null) budget.reserve(now(),interval) else 0L
+            val wait = if (deadline != null) {
+                budget.protect(clock.window(now(), deadline), clock)
+                0L
+            } else {
+                val remaining = budget.retry?.remaining(clock) ?: 0L
+                if (remaining > 0) remaining else budget.reserve(now(),interval)
+            }
             if (wait == 0L) file.replace(budget::write, writer)
             publish(budget.used,null)
             wait
+        } catch (_: UnknownRetry) {
+            publish(0, UNKNOWN_RETRY)
+            60000L
         } catch (_: Exception) {
-            if (deadline != null && !hold.hasStoredData()) {
-                runCatching { hold.replace({ it.writeLong(blockedUntil) }, holdWriter) }
+            if (deadline != null && pending == null && !hold.hasStoredData()) {
+                pending = clock.window(now(), deadline)
+                runCatching { hold.replace(checkNotNull(pending)::write, holdWriter) }
             }
-            publish(0,"QUOTA STORAGE UNAVAILABLE")
+            publish(0, STORAGE_ERROR)
             60000L
         }
     }
 
-    override suspend fun reserve() = withContext(Dispatchers.IO) { update(null) }
+    fun reserveNow() = update(null)
+    override suspend fun reserve() = withContext(Dispatchers.IO) { reserveNow() }
     override suspend fun defer(until: Instant) = withContext(NonCancellable + Dispatchers.IO) {
         update(until.toEpochMilli())
         Unit
     }
 
-    fun transport(http: AircraftHttp) = AircraftHttp { url, _ ->
+    fun transport(http: AircraftHttp) = AircraftHttp { url, token ->
         val spacing = spec.policy.minimumMs
         if (spec.provider == Provider.AdsbFi && dispatched != 0L) delay((dispatched + spacing - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0))
         currentCoroutineContext().ensureActive()
         withContext(Dispatchers.IO) {
             arm()
-            var deadline: Long? = null
+            var window: RetryWindow? = null
             try {
                 currentCoroutineContext().ensureActive()
                 dispatched = android.os.SystemClock.elapsedRealtime()
-                http.get(url,null).also { reply ->
-                    deadline = reply.retryAfter?.let { retryDeadline(it, Instant.ofEpochMilli(now())) }?.toEpochMilli()
+                http.get(url, if (spec.provider is Provider.FlyItaly) token else null).also { reply ->
+                    val received = now()
+                    window = reply.retryUntil(received)?.let { clock.window(received, it) }
                 }
             } finally {
-                finish(deadline)
+                finish(window)
             }
         }
     }

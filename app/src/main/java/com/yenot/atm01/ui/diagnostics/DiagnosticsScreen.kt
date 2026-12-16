@@ -51,6 +51,7 @@ internal fun DiagnosticsScreen(
     modifier: Modifier = Modifier,
     sourceControls: SourceControlsState? = null,
     onSourceAction: (SourceAction) -> Unit = {},
+    onRetryConfirmed: (String, Int) -> Unit = { _, _ -> },
     radar: com.yenot.atm01.ui.main.RadarUiState? = null,
     readTiles: () -> com.yenot.atm01.core.domain.maps.TileStatus? = { null }
 ) {
@@ -155,6 +156,25 @@ internal fun DiagnosticsScreen(
                     if (sourceControls.live.enabled > 0) LivePanel(sourceControls.live, sourceControls.syntheticLive, sourceControls.provider)
                     if (sourceControls.type == com.yenot.atm01.core.domain.datasource.DataSourceType.LIVE && radar != null)
                         com.yenot.atm01.ui.main.TrafficReport(sourceControls.live,radar,onBack)
+                    for (channel in listOfNotNull(sourceControls.provider) + sourceControls.provider?.channels.orEmpty()) {
+                        if (channel.needsRetryConfirmation) {
+                            Text("${channel.name} · Interrupted request. Retry-After unknown. Stop LIVE. " +
+                                "Ask the provider to confirm the restriction has expired and the full wait in seconds. " +
+                                "Without confirmation leave blocked. The full wait will start again.",
+                                color = AtmColors.Caution, style = AtmTypography.Status)
+                            if (sourceControls.type == null) androidx.compose.runtime.key(channel.name) {
+                                val input = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }
+                                val seconds = input.value.toIntOrNull()?.takeIf { it > 0 }
+                                androidx.compose.material3.OutlinedTextField(
+                                    value = input.value,
+                                    onValueChange = { if (it.length <= 10 && it.all(Char::isDigit)) input.value = it },
+                                    label = { Text("Provider-confirmed wait (seconds)") }, singleLine = true)
+                                OutlinedButton(enabled = seconds != null, onClick = {
+                                    if (seconds != null) onRetryConfirmed(channel.name, seconds)
+                                }) { Text("PROVIDER CONFIRMED EXPIRY · START WAIT") }
+                            }
+                        }
+                    }
                     SourceControls(sourceControls, onSourceAction)
                     if (sourceControls.live.enabled == 0) LivePanel(sourceControls.live, sourceControls.syntheticLive, sourceControls.provider)
                 }

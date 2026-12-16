@@ -20,6 +20,10 @@ import com.yenot.atm01.core.domain.settings.ObservationCenter
 import com.yenot.atm01.core.domain.settings.SpeedUnit
 import com.yenot.atm01.core.domain.settings.VerticalSpeedUnit
 import com.yenot.atm01.data.settings.DataStoreSettingsRepository
+import com.yenot.atm01.core.domain.events.*
+import com.yenot.atm01.core.domain.datasource.DataSourceType
+import com.yenot.atm01.core.model.AircraftPosition
+import com.yenot.atm01.data.EventStore
 import java.io.File
 import java.time.Duration
 import kotlinx.coroutines.CoroutineScope
@@ -36,6 +40,48 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class SettingsRepositoryTest {
+    @Test fun unrelatedWritesDoNotConfirmFallbackEvenAfterRestart() = runBlocking {
+        withFile { file ->
+            val owner = Journal(DataSourceType.REPLAY, "test")
+            val now = System.currentTimeMillis()
+            val point = Fix("track", AircraftPosition(50.0,37.0,updatedAt = java.time.Instant.EPOCH), owner.source)
+            EventStore(file.parentFile!!).use {
+                it.save(owner, Delta(emptyList(),listOf(point),emptyList()), now - Duration.ofDays(10).toMillis())
+            }
+            suspend fun checkHistory(repository: DataStoreSettingsRepository, expected: Int) {
+                EventStore(file.parentFile!!).use {
+                    it.prune(now, repository.snapshots.first().confirmedRetention)
+                    assertEquals(expected, it.history(owner.session,"track",-1).size)
+                }
+            }
+            val job = SupervisorJob()
+            try {
+                val store = PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.IO + job)) { file }
+                val key = stringPreferencesKey("history_retention")
+                store.edit { it[key] = "malformed" }
+                val repository = DataStoreSettingsRepository(store)
+                repository.update { it.copy(mapProfile = com.yenot.atm01.core.domain.maps.MapProfile.OFF) }
+                assertEquals("malformed", store.data.first()[key])
+                assertEquals(false, repository.snapshots.first().retentionValid)
+                checkHistory(repository, 1)
+                repository.update { it.copy(keepScreenOn = !it.keepScreenOn) }
+                assertEquals("malformed", store.data.first()[key])
+            } finally { job.cancelAndJoin() }
+            withStore(file) { repository ->
+                assertEquals(false, repository.snapshots.first().retentionValid)
+                checkHistory(repository, 1)
+                repository.updateWithRetention { it.copy(historyRetention = Duration.ofDays(7)) }
+            }
+            withStore(file) { repository ->
+                assertEquals(true, repository.snapshots.first().retentionValid)
+                checkHistory(repository, 0)
+                repository.update { it.copy(historyRetention = Duration.ofDays(30)) }
+                repository.update { it.copy(keepScreenOn = !it.keepScreenOn) }
+                assertEquals(Duration.ofDays(30), repository.snapshots.first().settings.historyRetention)
+            }
+        }
+    }
+
     @Test
     fun mapsTheLegacyNauticalRangeToTheStoredMetricUnitWithoutDiscardingSettings() = runBlocking {
         withFile { file ->

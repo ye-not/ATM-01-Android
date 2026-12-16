@@ -28,14 +28,16 @@ class OperationalLiveTest {
     private val offline = AircraftHttp { _, _ -> error("Unexpected call") }
     private fun manager(http: AircraftHttp = offline, writer: AtomicWriter = AtomicWriter.system) =
         LiveProviders(directory, http, ProviderConfig(Provider.FlyItaly(), PollPolicy(false, 20000, 10000, 500000.0)),
-            writer) { time }
+            writer, RetryClock(1) { time }) { time }
 
     @Test fun publicRetrySurvivesReopeningAndFailedWrites() = runBlocking {
         val url = java.net.URL("https://example.invalid")
-        for (spec in standbyProviders.filterNot { it.provider is Provider.FlyItaly }) {
+        for (spec in standbyProviders) {
             for (mode in 0..3) {
                 val file = AtomicFile(File(directory, spec.provider.id + mode))
                 var calls = 0
+                var tick = 100000L
+                val clock = RetryClock(1) { tick }
                 val ledger = AtomicWriter { f, bytes ->
                     if (mode > 0 && calls > 0) throw IOException()
                     AtomicWriter.system.commit(f, bytes)
@@ -44,7 +46,7 @@ class OperationalLiveTest {
                     if (mode == 3 || (mode == 2 && calls > 0)) throw IOException()
                     AtomicWriter.system.commit(f, bytes)
                 }
-                val gate = PublicAdmission(spec, file, 500, { time }, ledger, hold) { _,_ -> }
+                val gate = ProviderAdmission(spec, file, 500, { time }, ledger, hold, clock) { _,_ -> }
                 assertEquals(0L, gate.reserve())
                 val result = runCatching {
                     gate.transport(AircraftHttp { _,_ ->
@@ -59,18 +61,89 @@ class OperationalLiveTest {
                 }
                 result.getOrThrow()
                 assertEquals(1, calls)
-                gate.defer(Instant.ofEpochMilli(time + 600000))
-                val reopened = PublicAdmission(spec, file, 500, { time }) { _,_ -> }
+                assertFalse(gate.confirmRetry(1))
+                var fault: String? = null
+                fun reopen(boot: Long = 1) = ProviderAdmission(spec, file, 500, { time },
+                    clock = RetryClock(boot) { tick }) { _,error -> fault = error }
+                val reopened = reopen()
                 if (mode == 2) {
-                    time += 300000
                     assertTrue(reopened.reserve() > 0)
-                } else {
-                    assertEquals(600000L, reopened.reserve())
-                    time += 600000
-                    assertEquals(0L, reopened.reserve())
+                    assertTrue(fault.orEmpty().contains("UNKNOWN"))
+                    assertFalse(reopened.confirmRetry(0))
+                    assertTrue(reopened.confirmRetry(600))
                 }
+                assertFalse(reopened.confirmRetry(1))
+                assertEquals(600000L, reopened.reserve())
+                val start = time
+                time += 86400000
+                tick += 100000
+                assertEquals(500000L, reopened.reserve())
+                assertEquals(500000L, reopen().reserve())
+                time = start - 86400000
+                assertTrue(reopen().reserve() >= 500000L)
+                time = start + 86400000
+                tick = 1234
+                assertEquals(600000L, reopen(2).reserve())
+                tick += 599999
+                assertEquals(1L, reopen(2).reserve())
+                tick++
+                assertEquals(0L, reopen(2).reserve())
             }
         }
+    }
+
+    @Test fun failedBothWritesRecoverFromMemoryWithoutLettingOtherChannelsWait() = runBlocking {
+        val spec = standbyProviders.single { it.provider == Provider.AdsbLol }
+        var fail = false
+        val writer = AtomicWriter { f, bytes ->
+            if (fail) throw IOException()
+            AtomicWriter.system.commit(f, bytes)
+        }
+        val clock = RetryClock(1) { 0 }
+        val file = AtomicFile(File(directory, spec.provider.id + ".attempts"))
+        val gate = ProviderAdmission(spec, file, 500, { time }, writer, writer, clock) { _,_ -> }
+        assertEquals(0L, gate.reserve())
+        gate.transport(AircraftHttp { _,_ ->
+            fail = true
+            HttpReply(429, retryAfter = "600")
+        }).get(java.net.URL("https://example.invalid"),null)
+        assertTrue(gate.reserve() > 0)
+        val called = CompletableDeferred<String>()
+        val providers = manager(AircraftHttp { url,_ ->
+            called.complete(url.host)
+            HttpReply(200,"""{"now":$time,"ac":[]}""")
+        })
+        providers.load()
+        providers.apply(ProviderEdit(false,15,public = PublicOptions(true,2,true),editFly = false))
+        assertTrue(providers.state.value.channels.single { it.name == spec.provider.name }.needsRetryConfirmation)
+        withTimeout(5000) { checkNotNull(providers.session()).live.observeAircraft(query).first() }
+        assertTrue(called.await().endsWith(".fi"))
+        assertFalse(gate.confirmRetry(1))
+        fail = false
+        gate.refresh()
+        time += 86400000
+        assertEquals(600000L, gate.reserve())
+        assertEquals(600000L, ProviderAdmission(spec,file,500,{ time },clock = clock) { _,_ -> }.reserve())
+    }
+
+    @Test fun switchingChannelsAndChangingIntervalCannotReleaseRetry() = runBlocking {
+        val spec = standbyProviders.single { it.provider == Provider.AdsbFi }
+        val file = AtomicFile(File(directory, spec.provider.id + ".attempts"))
+        val clock = RetryClock(5) { 100L }
+        val gate = ProviderAdmission(spec,file,86400,{ time },clock = clock) { _,_ -> }
+        assertEquals(0L,gate.reserve())
+        val server = Instant.parse("2026-12-12T10:00:00Z").toEpochMilli()
+        gate.transport(AircraftHttp { _,_ ->
+            HttpReply(429,retryAfter = "Sat, 12 Dec 2026 10:10:00 GMT", date = server)
+        }).get(java.net.URL("https://example.invalid"),null)
+        val providers = LiveProviders(directory,offline,clock = clock) { time }
+        providers.load()
+        for (enabled in listOf(true,false,true)) {
+            providers.apply(ProviderEdit(false,15,public = PublicOptions(enabled,1,true),editFly = false))
+            providers.confirmRetry(spec.provider.name,1)
+        }
+        time += 86400000
+        assertEquals(600000L,ProviderAdmission(spec,file,86400,{ time },clock = clock) { _,_ -> }.reserve())
     }
 
     @After fun cleanup() {

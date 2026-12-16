@@ -61,9 +61,14 @@ internal class DataStoreSettingsRepository(
             .collect { emit(it) }
     }.distinctUntilChanged()
 
-    override suspend fun update(transform: (InstrumentSettings) -> InstrumentSettings) {
+    override suspend fun update(transform: (InstrumentSettings) -> InstrumentSettings) = save(false, transform)
+
+    override suspend fun updateWithRetention(transform: (InstrumentSettings) -> InstrumentSettings) = save(true, transform)
+
+    private suspend fun save(confirmRetention: Boolean, transform: (InstrumentSettings) -> InstrumentSettings) {
         store.edit { preferences ->
-            val settings = transform(preferences.toSettings())
+            val retention = preferences.readRetention()
+            val settings = transform(preferences.toSettings(retention))
             val center = settings.observationCenter
             if (center == null) {
                 preferences.remove(Keys.latitude)
@@ -83,7 +88,9 @@ internal class DataStoreSettingsRepository(
             preferences[Keys.altitude] = settings.altitudeUnit.name
             preferences[Keys.speed] = settings.speedUnit.name
             preferences[Keys.verticalSpeed] = settings.verticalSpeedUnit.name
-            preferences[Keys.retention] = settings.historyRetention.toString()
+            if (confirmRetention || retention != null) {
+                preferences[Keys.retention] = settings.historyRetention.toString()
+            }
             preferences[Keys.immersive] = settings.immersiveMode
             preferences[Keys.keepOn] = settings.keepScreenOn
             val radar = settings.radar

@@ -279,7 +279,7 @@ class MainScreenViewModel internal constructor(
             viewModelScope.launch {
                 settingsRepository.snapshots.collect { snapshot ->
                     val saved = snapshot.settings
-                    confirmedRetention.value = saved.historyRetention.takeIf { snapshot.available && snapshot.retentionValid }
+                    confirmedRetention.value = snapshot.confirmedRetention
                     if (!snapshot.available && !finished) startup.value = "WAIT SETTINGS"
                     if (snapshot.available) {
                         confirmedCacheSize.complete(saved.cacheMiB)
@@ -301,6 +301,10 @@ class MainScreenViewModel internal constructor(
     }
 
     suspend fun dispatch(request: CommandRequest): CommandResult = dispatcher.dispatch(request)
+
+    internal fun confirmRetry(name: String, seconds: Int) {
+        if (sources?.controls?.value?.type == null) viewModelScope.launch { providers?.confirmRetry(name, seconds) }
+    }
 
     internal fun controlSource(action: SourceAction) {
         val controller = sources ?: return
@@ -480,7 +484,8 @@ class MainScreenViewModel internal constructor(
             }
             val prefix = if (providerEdit == null) "" else "Provider saved. "
             try {
-                repository.update { stored ->
+                val save = if (draft.retentionEdited || draft.resetRange) repository::updateWithRetention else repository::update
+                save { stored ->
                     if (stored.distanceUnit != original.distanceUnit || stored.copy(initialRangeMeters = original.initialRangeMeters) != original) throw SettingsChangedException()
                     if (draft.resetRange) updated else updated.copy(initialRangeMeters = RadarRanges.closestMeters(state.value.radar.rangeMeters, updated.distanceUnit))
                 }

@@ -9,6 +9,9 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.runtime.mutableStateOf
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.matcher.ViewMatchers.isAssignableFrom
@@ -38,6 +41,41 @@ import org.junit.Test
 
 class LiveDiagnosticsTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun orphanRecoveryRequiresExplicitProviderWait() = runBlocking {
+        val activity = compose.activity
+        val directory = File(activity.noBackupFilesDir, UUID.randomUUID().toString()).apply { mkdirs() }
+        val spec = standbyProviders.single { it.provider == Provider.AdsbLol }
+        val file = android.util.AtomicFile(File(directory, spec.provider.id + ".attempts"))
+        val marker = android.util.AtomicFile(File(file.baseFile.path + ".hold"))
+        val time = System.currentTimeMillis()
+        val clock = RetryClock(7) { 123L }
+        val providers = LiveProviders(directory, AircraftHttp { _,_ -> error("No network") }, clock = clock) { time }
+        try {
+            file.replace(LiveBudget(1,500).apply { reserve(time,180000) }::write)
+            marker.replace({ it.writeLong(-1L) })
+            providers.load()
+            val action = CompletableDeferred<Pair<String,Int>>()
+            compose.setContent {
+                AtmTheme {
+                    DiagnosticsScreen("TEST", 7, NetworkDiagnostics(), SettingsReadHealth.LOADING,
+                        SystemUiState(sourceName = "STANDBY"), { readDeviceDiagnostics(activity) }, {},
+                        sourceControls = SourceControlsState(provider = providers.state.collectAsState().value),
+                        onRetryConfirmed = { name, seconds -> action.complete(name to seconds) })
+                }
+            }
+            val button = compose.onNodeWithText("PROVIDER CONFIRMED EXPIRY · START WAIT")
+            button.assertIsNotEnabled()
+            compose.onNodeWithText("Provider-confirmed wait (seconds)").performScrollTo().performTextInput("600")
+            button.performScrollTo().performClick()
+            val (name,seconds) = withTimeout(3000) { action.await() }
+            assertEquals(spec.provider.name, name)
+            providers.confirmRetry(name,seconds)
+            button.assertDoesNotExist()
+            assertEquals(600000L, ProviderAdmission(spec,file,500,{ time },clock = clock) { _,_ -> }.reserve())
+        } finally { directory.deleteRecursively() }
+        Unit
+    }
 
     @Test
     fun keyEntryIsSecureAndOnlyChangesTheDraft() {
