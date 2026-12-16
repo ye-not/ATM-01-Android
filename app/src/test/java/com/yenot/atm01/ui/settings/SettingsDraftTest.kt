@@ -46,6 +46,11 @@ class SettingsDraftTest {
         assertNotNull(draft.copy(latitude = "33").coordinateError)
         assertNull(draft.copy(latitude = "91", longitude = "10").validatedSettings())
         assertNull(draft.copy(latitude = "10", longitude = "NaN").validatedSettings())
+        val maximum = Long.MAX_VALUE / 86400000L
+        assertEquals(maximum * 86400000L, draft.copy(historyDays = maximum.toString()).validatedSettings()?.historyRetention?.toMillis())
+        for (invalid in listOf(maximum + 1, Long.MAX_VALUE, Long.MIN_VALUE)) {
+            assertNull(draft.copy(historyDays = invalid.toString()).validatedSettings())
+        }
         assertNull(draft.copy(historyDays = "0").validatedSettings())
         assertEquals(Duration.ofDays(12), draft.copy(historyDays = "12").validatedSettings()?.historyRetention)
     }

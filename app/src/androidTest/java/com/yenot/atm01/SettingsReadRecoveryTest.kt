@@ -17,6 +17,11 @@ import com.yenot.atm01.data.settings.DataStoreSettingsRepository
 import com.yenot.atm01.ui.main.MainScreenState
 import com.yenot.atm01.ui.main.MainScreenViewModel
 import com.yenot.atm01.ui.main.RadarUiState
+import com.yenot.atm01.core.domain.datasource.DataSourceType
+import com.yenot.atm01.core.domain.events.*
+import com.yenot.atm01.core.model.AircraftPosition
+import com.yenot.atm01.data.EventStore
+import java.time.Duration
 import java.io.IOException
 import java.time.Instant
 import kotlinx.coroutines.CancellationException
@@ -41,6 +46,53 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class SettingsReadRecoveryTest {
+    @Test fun onlyConfirmedRetentionPrunesHistory() = runBlocking {
+        withTimeout(10000) {
+            val reads = ControlledReads()
+            val model = withContext(Dispatchers.Main.immediate) {
+                MainScreenViewModel(MainScreenState(), reads.repository)
+            }
+            val cache = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+            val dir = java.nio.file.Files.createTempDirectory(cache.toPath(), "retention").toFile()
+            try {
+                EventStore(dir).use { db ->
+                    val owner = Journal(DataSourceType.REPLAY, "test")
+                    val now = System.currentTimeMillis()
+                    for (days in listOf(10L,31L)) {
+                        val point = Fix("track", AircraftPosition(50.0,37.0,updatedAt = Instant.ofEpochSecond(days)), owner.source)
+                        db.save(owner, Delta(emptyList(),listOf(point),emptyList()), now - Duration.ofDays(days).toMillis())
+                    }
+                    fun checkSize(size: Int) {
+                        db.prune(now, model.confirmedRetention.value)
+                        assertEquals(size, db.history(owner.session,"track",-1).size)
+                    }
+                    reads.attempts.receive()
+                    reads.fail(IOException())
+                    reads.retryDelays.receive()
+                    model.settings.first { it != null }
+                    checkSize(2)
+                    reads.allowRetry()
+                    reads.attempts.receive()
+                    reads.publish(InstrumentSettings(historyRetention = Duration.ofDays(30)))
+                    model.confirmedRetention.first { it == Duration.ofDays(30) }
+                    checkSize(1)
+                    reads.fail(IOException())
+                    reads.retryDelays.receive()
+                    model.confirmedRetention.first { it == null }
+                    checkSize(1)
+                    reads.allowRetry()
+                    reads.attempts.receive()
+                    reads.publish(InstrumentSettings())
+                    model.confirmedRetention.first { it == Duration.ofDays(7) }
+                    checkSize(0)
+                }
+            } finally {
+                model.viewModelScope.cancel()
+                dir.deleteRecursively()
+            }
+        }
+    }
+
     @Test
     fun sameViewModelRecoversAfterRepeatedInitialFailuresAndObservesLaterChanges() = runBlocking {
         withTimeout(5_000) {
@@ -306,6 +358,7 @@ class SettingsReadRecoveryTest {
             events.send(
                 Result.success(
                     preferencesOf(
+                        androidx.datastore.preferences.core.stringPreferencesKey("history_retention") to settings.historyRetention.toString(),
                         doublePreferencesKey("initial_range_meters") to settings.initialRangeMeters,
                         androidx.datastore.preferences.core.intPreferencesKey("map_cache_mib") to settings.cacheMiB,
                         booleanPreferencesKey("keep_screen_on") to settings.keepScreenOn

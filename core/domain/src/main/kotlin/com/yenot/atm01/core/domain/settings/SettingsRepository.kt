@@ -4,7 +4,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
-data class SettingsSnapshot(val settings: InstrumentSettings, val available: Boolean)
+data class SettingsSnapshot(
+    val settings: InstrumentSettings,
+    val available: Boolean,
+    val retentionValid: Boolean = available
+)
 
 interface SettingsRepository {
     val snapshots: Flow<SettingsSnapshot>

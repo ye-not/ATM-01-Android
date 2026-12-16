@@ -30,6 +30,49 @@ class OperationalLiveTest {
         LiveProviders(directory, http, ProviderConfig(Provider.FlyItaly(), PollPolicy(false, 20000, 10000, 500000.0)),
             writer) { time }
 
+    @Test fun publicRetrySurvivesReopeningAndFailedWrites() = runBlocking {
+        val url = java.net.URL("https://example.invalid")
+        for (spec in standbyProviders.filterNot { it.provider is Provider.FlyItaly }) {
+            for (mode in 0..3) {
+                val file = AtomicFile(File(directory, spec.provider.id + mode))
+                var calls = 0
+                val ledger = AtomicWriter { f, bytes ->
+                    if (mode > 0 && calls > 0) throw IOException()
+                    AtomicWriter.system.commit(f, bytes)
+                }
+                val hold = AtomicWriter { f, bytes ->
+                    if (mode == 3 || (mode == 2 && calls > 0)) throw IOException()
+                    AtomicWriter.system.commit(f, bytes)
+                }
+                val gate = PublicAdmission(spec, file, 500, { time }, ledger, hold) { _,_ -> }
+                assertEquals(0L, gate.reserve())
+                val result = runCatching {
+                    gate.transport(AircraftHttp { _,_ ->
+                        calls++
+                        HttpReply(429, retryAfter = "600")
+                    }).get(url,null)
+                }
+                if (mode == 3) {
+                    assertTrue(result.isFailure)
+                    assertEquals(0, calls)
+                    continue
+                }
+                result.getOrThrow()
+                assertEquals(1, calls)
+                gate.defer(Instant.ofEpochMilli(time + 600000))
+                val reopened = PublicAdmission(spec, file, 500, { time }) { _,_ -> }
+                if (mode == 2) {
+                    time += 300000
+                    assertTrue(reopened.reserve() > 0)
+                } else {
+                    assertEquals(600000L, reopened.reserve())
+                    time += 600000
+                    assertEquals(0L, reopened.reserve())
+                }
+            }
+        }
+    }
+
     @After fun cleanup() {
         ProviderVault(directory, "flyitalyadsb").save(ProviderEdit(false, 20, remove = true))
         directory.deleteRecursively()

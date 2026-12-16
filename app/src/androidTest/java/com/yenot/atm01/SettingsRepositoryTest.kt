@@ -155,6 +155,12 @@ class SettingsRepositoryTest {
             val job = SupervisorJob()
             try {
                 val store = PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.IO + job)) { file }
+                val key = stringPreferencesKey("history_retention")
+                store.edit { it[key] = "PT9223372036854775807S" }
+                val capped = DataStoreSettingsRepository(store).settings.first().historyRetention
+                assertEquals(Long.MAX_VALUE / 86400000L, capped.toMillis() / 86400000L)
+                store.edit { it[key] = "malformed" }
+                assertEquals(false, DataStoreSettingsRepository(store).snapshots.first().retentionValid)
                 val min = doublePreferencesKey("radar_min_altitude_meters")
                 val max = doublePreferencesKey("radar_max_altitude_meters")
                 store.edit {

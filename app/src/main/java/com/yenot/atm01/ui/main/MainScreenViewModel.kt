@@ -81,7 +81,8 @@ class MainScreenViewModel internal constructor(
 
     private val dispatcher: CommandDispatcher = DefaultCommandDispatcher(listOf(RadarCommandHandler()))
     private val radarStateMutex = Mutex()
-    internal val events = eventContext?.let { com.yenot.atm01.data.EventDesk(it,viewModelScope,settings) { state.value.radar } }
+    internal val confirmedRetention = MutableStateFlow(settings.value?.historyRetention)
+    internal val events = eventContext?.let { com.yenot.atm01.data.EventDesk(it,viewModelScope,confirmedRetention) { state.value.radar } }
     private val cornerFactor = MutableStateFlow(if (eventContext == null) 1.0 else 0.0)
     internal fun viewport(size: androidx.compose.ui.unit.IntSize) {
         if (size.width > 0 && size.height > 0) {
@@ -278,6 +279,7 @@ class MainScreenViewModel internal constructor(
             viewModelScope.launch {
                 settingsRepository.snapshots.collect { snapshot ->
                     val saved = snapshot.settings
+                    confirmedRetention.value = saved.historyRetention.takeIf { snapshot.available && snapshot.retentionValid }
                     if (!snapshot.available && !finished) startup.value = "WAIT SETTINGS"
                     if (snapshot.available) {
                         confirmedCacheSize.complete(saved.cacheMiB)

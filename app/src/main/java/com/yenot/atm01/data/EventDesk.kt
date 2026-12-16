@@ -6,7 +6,6 @@ import android.media.ToneGenerator
 import androidx.datastore.preferences.core.*
 import com.yenot.atm01.core.domain.datasource.DataSourceType
 import com.yenot.atm01.core.domain.events.*
-import com.yenot.atm01.core.domain.settings.InstrumentSettings
 import com.yenot.atm01.core.domain.tracking.*
 import java.time.Duration
 import java.time.Instant
@@ -49,7 +48,7 @@ private object EventPreferences {
 }
 
 internal class EventDesk(private val context: Context, private val scope: CoroutineScope,
-                         private val settings: StateFlow<InstrumentSettings?>,
+                         private val confirmedRetention: StateFlow<Duration?>,
                          private val radar: () -> com.yenot.atm01.ui.main.RadarUiState) {
     val frame = MutableStateFlow<com.yenot.atm01.ui.main.FrameReport?>(null)
     val panel = MutableStateFlow<String?>(null)
@@ -96,7 +95,6 @@ internal class EventDesk(private val context: Context, private val scope: Corout
         val delta = owner.information(last,reason)
         writes.trySend { db.save(owner,delta,System.currentTimeMillis()); counts.value = db.unread() }
     }
-    val retention get() = settings.value?.historyRetention ?: Duration.ofDays(7)
     private suspend fun guarded(code: () -> Unit) {
         try { lock.withLock { code() } }
         catch (e: CancellationException) { throw e }
@@ -111,10 +109,15 @@ internal class EventDesk(private val context: Context, private val scope: Corout
             } finally { withContext(NonCancellable) { lock.withLock { db.close() } } }
         }
         scope.launch(Dispatchers.IO) {
-            settings.filterNotNull().first()
-            while (isActive) {
-                guarded { db.prune(System.currentTimeMillis(), retention); counts.value = db.unread() }
-                delay(60000)
+            confirmedRetention.collectLatest { duration ->
+                if (duration == null) return@collectLatest
+                while (isActive) {
+                    guarded {
+                        db.prune(System.currentTimeMillis(), confirmedRetention.value)
+                        counts.value = db.unread()
+                    }
+                    delay(60000)
+                }
             }
         }
     }
@@ -136,7 +139,10 @@ internal class EventDesk(private val context: Context, private val scope: Corout
 
     suspend fun points(session: String, track: String, before: Long, span: Long) = withContext(Dispatchers.IO) {
         var result = emptyList<Sample>()
-        guarded { result = db.history(session,track,System.currentTimeMillis()-retention.toMillis(),before,span) }
+        guarded {
+            val cutoff = confirmedRetention.value?.let { System.currentTimeMillis() - it.toMillis() } ?: Long.MIN_VALUE
+            result = db.history(session,track,cutoff,before,span)
+        }
         result
     }
 

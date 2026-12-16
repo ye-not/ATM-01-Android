@@ -57,7 +57,7 @@ internal class LiveProviders(
     private val publicSources = standbyProviders.filterNot { it.provider is Provider.FlyItaly }.map { spec ->
         val fi = spec.provider == Provider.AdsbFi
         PublicAdmission(spec, AtomicFile(File(directory, spec.provider.id + ".attempts")),
-            if (fi) 86400 else 500, now) { count, error ->
+            if (fi) 86400 else 500, now, writer) { count, error ->
             mutable.update { root -> root.copy(channels = root.channels.map {
                 if (it.name == spec.provider.name) it.copy(used = count, fault = error) else it
             }) }
@@ -243,13 +243,65 @@ internal class LiveProviders(
 
 /** Fixed Unix-day counters. Count before dispatch and preserve holds across region/session changes. */
 internal class PublicAdmission(val spec: ProviderConfig, private val file: AtomicFile, val limit: Int,
-    private val now: () -> Long, private val publish: (Int,String?) -> Unit) : PollAdmission {
+    private val now: () -> Long, private val writer: AtomicWriter = AtomicWriter.system,
+    private val holdWriter: AtomicWriter = AtomicWriter.system,
+    private val publish: (Int,String?) -> Unit) : PollAdmission {
     @Volatile var interval = spec.policy.intervalMs
     private var blockedUntil = 0L
     private var dispatched = if (file.hasStoredData()) android.os.SystemClock.elapsedRealtime() else 0L
-    private fun read() = if (file.hasStoredData()) DataInputStream(file.openRead()).use {
+    private val hold = AtomicFile(File(file.baseFile.path + ".hold"))
+    private var inFlight = false
+
+    private fun readBase() = if (file.hasStoredData()) DataInputStream(file.openRead()).use {
         LiveBudget.read(it,1,limit)
     } else LiveBudget(1,limit)
+
+    private fun clearHold() {
+        hold.delete()
+        check(!hold.hasStoredData())
+    }
+
+    private fun read(): LiveBudget {
+        val budget = readBase()
+        if (!inFlight && hold.hasStoredData()) {
+            val deadline = DataInputStream(hold.openRead()).use {
+                it.readLong().also { value -> check(value > 0 && it.read() == -1) }
+            }
+            budget.defer(deadline)
+            file.replace(budget::write, writer)
+            clearHold()
+        }
+        return budget
+    }
+
+    // A crash or loss of both writes after dispatch must not silently release the channel.
+    @Synchronized private fun arm() {
+        check(!inFlight && !hold.hasStoredData())
+        try {
+            hold.replace({ it.writeLong(-1L) }, holdWriter)
+            inFlight = true
+        } catch (failure: Exception) {
+            publish(0, "QUOTA STORAGE UNAVAILABLE")
+            throw IOException("Request guard unavailable", failure)
+        }
+    }
+
+    @Synchronized private fun finish(deadline: Long?) {
+        try {
+            if (deadline != null) {
+                blockedUntil = maxOf(blockedUntil, deadline)
+                val budget = readBase()
+                budget.defer(blockedUntil)
+                file.replace(budget::write, writer)
+            }
+            clearHold()
+        } catch (_: Exception) {
+            if (deadline != null) runCatching { hold.replace({ it.writeLong(blockedUntil) }, holdWriter) }
+            publish(0, "QUOTA STORAGE UNAVAILABLE")
+        } finally {
+            inFlight = false
+        }
+    }
 
     @Synchronized fun refresh() {
         try {
@@ -260,15 +312,19 @@ internal class PublicAdmission(val spec: ProviderConfig, private val file: Atomi
     }
 
     @Synchronized private fun update(deadline: Long?): Long {
+        if (inFlight) return 60000L
         if (deadline != null) blockedUntil = maxOf(blockedUntil,deadline)
         return try {
             val budget = read()
             budget.defer(blockedUntil)
             val wait = if (deadline == null) budget.reserve(now(),interval) else 0L
-            if (wait == 0L) file.replace(budget::write)
+            if (wait == 0L) file.replace(budget::write, writer)
             publish(budget.used,null)
             wait
         } catch (_: Exception) {
+            if (deadline != null && !hold.hasStoredData()) {
+                runCatching { hold.replace({ it.writeLong(blockedUntil) }, holdWriter) }
+            }
             publish(0,"QUOTA STORAGE UNAVAILABLE")
             60000L
         }
@@ -284,9 +340,18 @@ internal class PublicAdmission(val spec: ProviderConfig, private val file: Atomi
         val spacing = spec.policy.minimumMs
         if (spec.provider == Provider.AdsbFi && dispatched != 0L) delay((dispatched + spacing - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0))
         currentCoroutineContext().ensureActive()
-        dispatched = android.os.SystemClock.elapsedRealtime()
-        http.get(url,null).also { reply ->
-            reply.retryAfter?.let { retryDeadline(it,Instant.ofEpochMilli(now())) }?.let { defer(it) }
+        withContext(Dispatchers.IO) {
+            arm()
+            var deadline: Long? = null
+            try {
+                currentCoroutineContext().ensureActive()
+                dispatched = android.os.SystemClock.elapsedRealtime()
+                http.get(url,null).also { reply ->
+                    deadline = reply.retryAfter?.let { retryDeadline(it, Instant.ofEpochMilli(now())) }?.toEpochMilli()
+                }
+            } finally {
+                finish(deadline)
+            }
         }
     }
 }

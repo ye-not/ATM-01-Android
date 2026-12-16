@@ -7,7 +7,6 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.yenot.atm01.core.domain.control.RadarRanges
@@ -18,6 +17,7 @@ import com.yenot.atm01.core.domain.settings.RadarPreferences
 import com.yenot.atm01.core.domain.settings.SettingsRepository
 import com.yenot.atm01.core.domain.settings.SettingsSnapshot
 import java.io.IOException
+import com.yenot.atm01.core.domain.settings.MAX_HISTORY_RETENTION
 import java.time.Duration
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -28,7 +28,10 @@ import kotlinx.coroutines.flow.retryWhen
 
 private val Context.instrumentSettingsStore by preferencesDataStore(
     name = "instrument_settings",
-    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() }
+    corruptionHandler = ReplaceFileCorruptionHandler {
+        // Preserve the distinction between first use and an unreadable retention policy.
+        androidx.datastore.preferences.core.preferencesOf(Keys.retention to "unknown")
+    }
 )
 
 internal class DataStoreSettingsRepository(
@@ -43,9 +46,10 @@ internal class DataStoreSettingsRepository(
 
         store.data
             .map {
-                lastKnown = it.toSettings()
+                val retention = it.readRetention()
+                lastKnown = it.toSettings(retention)
                 retryDelayMillis = INITIAL_RETRY_DELAY_MILLIS
-                SettingsSnapshot(lastKnown, available = true)
+                SettingsSnapshot(lastKnown, available = true, retentionValid = retention != null)
             }
             .retryWhen { failure, _ ->
                 if (failure !is IOException) return@retryWhen false
@@ -105,7 +109,13 @@ private const val INITIAL_RETRY_DELAY_MILLIS = 250L
 private const val MAX_RETRY_DELAY_MILLIS = 4_000L
 private val defaults = InstrumentSettings()
 
-private fun Preferences.toSettings(): InstrumentSettings {
+private fun Preferences.readRetention(): Duration? {
+    val raw = this[Keys.retention] ?: return defaults.historyRetention
+    return runCatching { Duration.parse(raw) }.getOrNull()
+        ?.takeIf { it >= Duration.ofMillis(1) }?.coerceAtMost(MAX_HISTORY_RETENTION)
+}
+
+private fun Preferences.toSettings(retention: Duration? = readRetention()): InstrumentSettings {
     val latitude = this[Keys.latitude]
     val longitude = this[Keys.longitude]
     val center = if (latitude != null && longitude != null) {
@@ -113,7 +123,6 @@ private fun Preferences.toSettings(): InstrumentSettings {
     } else {
         null
     }
-    val retention = this[Keys.retention]?.let { runCatching { Duration.parse(it) }.getOrNull() }
     val distanceUnit = enumOrDefault(Keys.distance, defaults.distanceUnit)
     val showGround = this[Keys.showGround] ?: defaults.radar.filters.showGround
     val showAirborne = this[Keys.showAirborne] ?: defaults.radar.filters.showAirborne
@@ -133,7 +142,7 @@ private fun Preferences.toSettings(): InstrumentSettings {
         altitudeUnit = enumOrDefault(Keys.altitude, defaults.altitudeUnit),
         speedUnit = enumOrDefault(Keys.speed, defaults.speedUnit),
         verticalSpeedUnit = enumOrDefault(Keys.verticalSpeed, defaults.verticalSpeedUnit),
-        historyRetention = retention?.takeUnless { it.isZero || it.isNegative } ?: defaults.historyRetention,
+        historyRetention = retention ?: defaults.historyRetention,
         immersiveMode = this[Keys.immersive] ?: defaults.immersiveMode,
         keepScreenOn = this[Keys.keepOn] ?: defaults.keepScreenOn,
         radar = RadarPreferences(

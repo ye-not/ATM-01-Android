@@ -5,6 +5,7 @@ import com.yenot.atm01.core.domain.settings.InstrumentSettings
 import com.yenot.atm01.core.domain.settings.ObservationCenter
 import com.yenot.atm01.ui.main.altitudeText
 import com.yenot.atm01.ui.main.readAltitude
+import com.yenot.atm01.core.domain.settings.MAX_HISTORY_DAYS
 import java.time.Duration
 
 internal fun Double.editCoordinate(): String = java.math.BigDecimal.valueOf(this).toPlainString()
@@ -37,7 +38,7 @@ internal data class SettingsDraft(
         }
 
     val historyError: String?
-        get() = if (retention() == null) "Enter a positive number of days." else null
+        get() = if (retention() == null) "Enter 1 to $MAX_HISTORY_DAYS days." else null
 
     private val filters
         get() = values.radar.filters.copy(
@@ -80,7 +81,7 @@ internal data class SettingsDraft(
     private fun retention(): Duration? {
         if (historyDays == values.historyRetention.toDays().toString()) return values.historyRetention
         val days = historyDays.trim().toLongOrNull() ?: return null
-        if (days !in 1..Long.MAX_VALUE / 86_400) return null
+        if (days !in 1..MAX_HISTORY_DAYS) return null
         return Duration.ofDays(days)
     }
 }

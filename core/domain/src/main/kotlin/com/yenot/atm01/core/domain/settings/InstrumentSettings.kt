@@ -15,6 +15,9 @@ enum class AltitudeUnit { AUTO, FL, FT, M;
 enum class SpeedUnit { KT, KMH }
 enum class VerticalSpeedUnit { FPM, MPS }
 
+const val MAX_HISTORY_DAYS = Long.MAX_VALUE / 86_400_000L
+val MAX_HISTORY_RETENTION: Duration = Duration.ofDays(MAX_HISTORY_DAYS)
+
 data class InstrumentSettings(
     val observationCenter: ObservationCenter? = null,
     val distanceUnit: DistanceUnit = DistanceUnit.NM,
@@ -36,6 +39,6 @@ data class InstrumentSettings(
     init {
         require(cacheMiB in setOf(256,512,1024,2048,5120))
         require(initialRangeMeters in RadarRanges.optionsMeters(distanceUnit))
-        require(!historyRetention.isNegative && !historyRetention.isZero)
+        require(historyRetention >= Duration.ofMillis(1) && historyRetention <= MAX_HISTORY_RETENTION)
     }
 }

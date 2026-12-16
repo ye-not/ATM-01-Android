@@ -131,7 +131,8 @@ internal class EventStore(private val dir: File, private val limit: Long = 256L 
         if (bytes > limit) history.execSQL("DELETE FROM points WHERE rowid IN (SELECT rowid FROM points ORDER BY saved,rowid LIMIT 512)")
     }
 
-    fun prune(now: Long, retention: Duration) {
+    fun prune(now: Long, retention: Duration?) {
+        if (retention == null) return
         val events = db("events")
         for (system in listOf(true,false)) {
             val condition = if (system) "category='SYSTEM'" else "category!='SYSTEM'"
